@@ -1,9 +1,8 @@
 "use strict";
+// Storage, queue and playback. The screens live in ui.js.
 const $ = id => document.getElementById(id);
 const audio = $("audio");
-const ICON = { play: "M7 4v16l13-8z", pause: "M6 4h4v16H6zM14 4h4v16h-4z" };
 let songs = [];          // metadata only; audio stays in IndexedDB
-let seeking = false;
 
 // ---- storage ----
 const dbReady = new Promise((ok, fail) => {
@@ -67,6 +66,7 @@ $("file").addEventListener("change", async e => {
   if (added && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await refresh();
   if (added) await rebuild();
+  analyse();
   say(`${added} importadas` + (repeated ? `, ${repeated} ya estaban` : "") + (failed.length ? `. No se pudo: ${failed.join(", ")}` : ""));
 });
 
@@ -77,6 +77,7 @@ $("file").addEventListener("change", async e => {
 const MAX_BYTES = 3.5e9; // joined files use 32-bit offsets
 const parsed = new Map(); // id -> sample tables, or null
 const blobs = new Map();  // id -> audio file
+const lyrics = new Map(); // id -> { timed, lines: [{ at, text }] }
 let units = [];           // { url, segs: [{ song, start, end }] }
 let unit = null, seg = null;
 let building = Promise.resolve();
@@ -106,41 +107,117 @@ async function audioBlob(song) {
   return loadAudio(song.id);
 }
 // Covers are 1200 px wide; a list full of those would exhaust a phone's memory.
-async function thumbnail(blob) {
-  const url = URL.createObjectURL(blob);
+// Also picks the cover's main color (hue and saturation) for the background.
+const LOOK = 6; // raise to redo saved thumbnails
+async function look(cover) {
+  const url = URL.createObjectURL(cover);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const c = document.createElement("canvas"), side = Math.min(img.naturalWidth, img.naturalHeight);
-    c.width = c.height = 160;
-    c.getContext("2d").drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 160, 160);
-    return await new Promise(ok => c.toBlob(ok, "image/jpeg", 0.85));
-  } catch { return null; } finally { URL.revokeObjectURL(url); }
+    const draw = size => {
+      const c = document.createElement("canvas"), side = Math.min(img.naturalWidth, img.naturalHeight);
+      c.width = c.height = size;
+      const g = c.getContext("2d");
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      return { c, g };
+    };
+    const px = draw(32).g.getImageData(0, 0, 32, 32).data;
+    let x = 0, y = 0, sum = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const [r, g, b] = [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255];
+      const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+      if (!d) continue;
+      const hue = (max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * Math.PI / 3;
+      x += Math.cos(hue) * d * d;
+      y += Math.sin(hue) * d * d;
+      sum += d;
+    }
+    const tint = [Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360), Math.round(Math.min(sum / 1024 * 1.5, 0.5) * 100)];
+    const thumb = await new Promise(ok => draw(320).c.toBlob(ok, "image/jpeg", 0.85));
+    return { thumb, tint };
+  } catch { return { thumb: null, tint: null }; } finally { URL.revokeObjectURL(url); }
+}
+function readLyrics(text) {
+  const timed = [], loose = [];
+  for (const raw of (text || "").split(/\r?\n/)) {
+    const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+    const words = raw.replace(/\[[^\]]*\]|<\d+:[\d.]+>/g, "").trim();
+    for (const m of stamps) timed.push({ at: m[1] * 60 + +m[2], text: words || "♪" });
+    if (!stamps.length && words) loose.push({ at: null, text: words });
+  }
+  timed.sort((a, b) => a.at - b.at);
+  const lines = timed.length ? timed.filter((l, i) => l.text !== "♪" || (i && timed[i - 1].text !== "♪")) : loose;
+  return lines.some(l => l.text !== "♪") ? { timed: timed.length > 0, lines } : null;
 }
 // Opens each file once per session; tags and thumbnails are saved for the next.
 async function prepare(list) {
   let changed = false;
   for (const song of list) {
-    if (!parsed.has(song.id)) {
-      try {
-        const blob = await audioBlob(song), { tables, tags } = await Mp4.read(blob);
-        blobs.set(song.id, blob);
-        parsed.set(song.id, tables);
-        if (!song.tagged) {
-          song.tagged = true;
-          song.title = tags.title || song.title;
-          song.artist = song.artist || tags.artist || ""; // the file name lists every artist
-          song.album = tags.album || "";
-          song.cover = tags.cover || null;
-          if (song.cover) song.thumb = await thumbnail(coverBlob(song));
-          changed = true;
-          await saveMeta(song);
-        }
-      } catch (err) { say(err.message); }
-    }
+    if (parsed.has(song.id)) continue;
+    try {
+      const blob = await audioBlob(song), { tables, tags } = await Mp4.read(blob);
+      blobs.set(song.id, blob);
+      parsed.set(song.id, tables);
+      lyrics.set(song.id, readLyrics(tags.lyrics));
+      if (song.tagged && song.look === LOOK) continue;
+      if (!song.tagged) {
+        song.tagged = true;
+        song.title = tags.title || song.title;
+        song.artist = song.artist || tags.artist || ""; // the file name lists every artist
+        song.album = tags.album || "";
+        song.cover = tags.cover || null;
+      }
+      song.look = LOOK;
+      if (song.cover) Object.assign(song, await look(coverBlob(song)));
+      dropThumb(song.id);
+      changed = true;
+      await saveMeta(song);
+    } catch (err) { say(err.message); }
   }
   if (changed) { sortSongs(); render(); }
+}
+
+// Draws each song's loudness once, one song at a time and only on screen, as
+// decoding is heavy. A note is left before each attempt: if a file ever makes
+// iOS close the app, it is skipped from then on instead of failing forever.
+const WAVE_BARS = 68;
+let analysing = false;
+async function analyse() {
+  if (analysing || !window.OfflineAudioContext) return;
+  analysing = true;
+  try {
+    for (;;) {
+      const missing = songs.filter(s => !s.wave && blobs.has(s.id));
+      const song = missing.find(s => seg && s.id === seg.song.id) || missing[0];
+      if (!song) break;
+      if (document.hidden) await new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }));
+      let wave = [];
+      if (localStorage.getItem("waveTry") !== String(song.id)) {
+        localStorage.setItem("waveTry", song.id);
+        wave = await loudness(blobs.get(song.id)).catch(() => []);
+      }
+      localStorage.removeItem("waveTry");
+      // The list may have been reloaded, or the song removed, meanwhile.
+      const live = songs.find(s => s.id === song.id);
+      song.wave = wave;
+      if (live) { live.wave = wave; await saveMeta(live); onWave(live); }
+      await new Promise(ok => setTimeout(ok, 250));
+    }
+  } catch (err) { console.warn("onda:", err); } finally { analysing = false; }
+}
+async function loudness(blob) {
+  const ctx = new OfflineAudioContext(1, 8000, 8000); // a low rate keeps memory small
+  const data = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+  const out = [];
+  for (let k = 0; k < WAVE_BARS; k++) {
+    const from = Math.floor(k * data.length / WAVE_BARS), to = Math.floor((k + 1) * data.length / WAVE_BARS);
+    let sum = 0;
+    for (let i = from; i < to; i += 2) sum += data[i] * data[i];
+    out.push(Math.sqrt(sum / Math.max((to - from) / 2, 1)));
+  }
+  const floor = Math.min(...out) * 0.6, range = Math.max(...out) - floor;
+  return range > 0 ? out.map(v => Math.round(8 + 92 * Math.pow((v - floor) / range, 1.3))) : [];
 }
 const coverBlob = song => song.cover && blobs.has(song.id) ? blobs.get(song.id).slice(song.cover.start, song.cover.end, song.cover.type) : null;
 
@@ -210,9 +287,8 @@ async function play(song) {
 function stop() {
   audio.pause();
   seg = unit = pending = null;
-  $("player").hidden = true;
   localStorage.removeItem("place");
-  mark();
+  onStop();
 }
 const order = () => units.flatMap(u => u.segs.map(s => s.song));
 function neighbour(step) {
@@ -224,8 +300,7 @@ const next = () => play(neighbour(1));
 const jump = t => { const d = length(); if (isFinite(d)) seekTo(seg.start + Math.min(Math.max(t, 0.02), Math.max(d - 0.3, 0.02))); };
 const prev = () => { if (elapsed() > 3) jump(0); else play(neighbour(-1)); };
 
-$("play").onclick = toggle;
-$("shuffle").onclick = () => {
+function toggleShuffle() {
   shuffle = !shuffle;
   localStorage.setItem("shuffle", shuffle ? "1" : "0");
   // With nothing loaded, start on a random song right away: iOS only allows
@@ -233,37 +308,28 @@ $("shuffle").onclick = () => {
   if (shuffle && !seg && units.length) { const list = order(); play(list[Math.floor(Math.random() * list.length)]); }
   mark();
   rebuild();
-};
-$("next").onclick = next;
-$("prev").onclick = prev;
+}
 audio.addEventListener("ended", next); // only between units of different formats
 audio.addEventListener("error", () => { if (seg) say("Este archivo no se puede reproducir en este dispositivo."); });
 for (const ev of ["play", "pause"]) audio.addEventListener(ev, () => {
-  $("play").querySelector("path").setAttribute("d", audio.paused ? ICON.play : ICON.pause);
-  $("play").setAttribute("aria-label", audio.paused ? "Reproducir" : "Pausar");
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
 });
 
 let coverUrl = null;
 function show(s) {
-  const same = seg && seg.song.id === s.song.id && coverUrl;
+  const same = !!seg && seg.song.id === s.song.id && coverUrl;
   seg = s;
   const song = s.song;
-  $("player").hidden = false;
-  $("title").textContent = song.title;
-  $("artist").textContent = song.artist;
   if (!same) {
     const old = coverUrl, cover = coverBlob(song);
     coverUrl = cover && URL.createObjectURL(cover);
     if (old) setTimeout(() => URL.revokeObjectURL(old), 10000); // iOS may still be reading it
-    $("art").hidden = !coverUrl;
-    if (coverUrl) $("art").src = coverUrl; else $("art").removeAttribute("src");
   }
   if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({
     title: song.title, artist: song.artist, album: song.album || "",
     artwork: [coverUrl ? { src: coverUrl, type: song.cover.type } : { src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }]
   });
-  mark();
+  onSong(song, !same);
   savePlace();
 }
 
@@ -293,18 +359,12 @@ function position() {
   const here = unit.segs.find(s => now() < s.end) || unit.segs[unit.segs.length - 1];
   if (here !== seg) show(here);
   const d = length();
-  $("dur").textContent = clock(d);
   if (!(d > 0 && isFinite(d))) return;
   if ("mediaSession" in navigator && navigator.mediaSession.setPositionState)
     navigator.mediaSession.setPositionState({ duration: d, position: Math.min(elapsed(), d), playbackRate: 1 });
-  if (seeking) return;
-  $("cur").textContent = clock(elapsed());
-  $("seek").value = elapsed() / d * 1000;
+  onTime();
 }
 for (const ev of ["timeupdate", "durationchange", "seeked"]) audio.addEventListener(ev, position);
-$("seek").addEventListener("input", e => { seeking = true; $("cur").textContent = clock(e.target.value / 1000 * length()); });
-$("seek").addEventListener("change", e => { seeking = false; jump(e.target.value / 1000 * length()); });
-
 // iOS drops these unless audio is already playing, and then falls back to its
 // own 10-second skip buttons. It forgets them again when the audio session
 // closes, so they are registered on every "playing", not once at startup.
@@ -321,87 +381,5 @@ function lockScreenControls() {
 }
 audio.addEventListener("playing", () => { lockScreenControls(); setTimeout(lockScreenControls, 500); });
 
-// ---- screen ----
-function say(text) { $("status").textContent = text; }
-const rows = new Map(); // id -> list item
-const plain = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const thumbs = new Map(); // id -> blob URL
-function thumbUrl(song) {
-  if (song.thumb && !thumbs.has(song.id)) thumbs.set(song.id, URL.createObjectURL(song.thumb));
-  return thumbs.get(song.id);
-}
-function render() {
-  $("empty").hidden = songs.length > 0;
-  $("tools").hidden = songs.length < 2;
-  rows.clear();
-  $("list").replaceChildren(...songs.map(song => {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.className = "song";
-    const pic = document.createElement(song.thumb ? "img" : "i");
-    pic.className = "thumb";
-    if (song.thumb) { pic.alt = ""; pic.src = thumbUrl(song); }
-    const text = document.createElement("div");
-    const t = document.createElement("strong"), a = document.createElement("span");
-    t.textContent = song.title;
-    a.textContent = song.artist || "Artista desconocido";
-    text.append(t, a);
-    b.append(pic, text);
-    b.onclick = () => play(song);
-    const x = document.createElement("button");
-    x.className = "del";
-    x.textContent = "×";
-    x.setAttribute("aria-label", `Quitar ${song.title}`);
-    x.onclick = () => del(song);
-    li.append(b, x);
-    li.dataset.text = plain(`${song.title} ${song.artist} ${song.album || ""}`);
-    rows.set(song.id, li);
-    return li;
-  }));
-  mark();
-  filter();
-}
-function mark() {
-  $("shuffle").setAttribute("aria-pressed", shuffle);
-  for (const [id, li] of rows) li.classList.toggle("active", !!seg && id === seg.song.id);
-}
-function filter() {
-  const words = plain($("search").value).split(/\s+/).filter(Boolean);
-  let found = 0;
-  for (const li of rows.values()) {
-    li.hidden = !words.every(w => li.dataset.text.includes(w));
-    if (!li.hidden) found++;
-  }
-  $("none").hidden = found > 0 || !songs.length;
-}
-$("search").addEventListener("input", filter);
-$("search").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
-async function del(song) {
-  if (!confirm(`¿Quitar "${song.title}" de la app?`)) return;
-  await removeSong(song.id);
-  say(`Se quitó "${song.title}"`);
-  parsed.delete(song.id);
-  blobs.delete(song.id);
-  if (thumbs.has(song.id)) { URL.revokeObjectURL(thumbs.get(song.id)); thumbs.delete(song.id); }
-  if (seg && seg.song.id === song.id) stop();
-  await refresh();
-  await rebuild();
-}
 const sortSongs = () => songs.sort((a, b) => a.artist.localeCompare(b.artist, "es") || a.title.localeCompare(b.title, "es"));
-async function refresh() {
-  songs = await loadSongs();
-  sortSongs();
-  render();
-}
-refresh().then(async () => {
-  if (!songs.length) return;
-  say("Preparando la música…");
-  await rebuild();
-  resume();
-  const apart = units.length - 1;
-  say(`${songs.length} canciones guardadas` + (apart > 0 ? ". Hay formatos distintos: puede pararse entre algunas con la pantalla bloqueada" : ""));
-},
-  err => say(`No se pudo abrir el almacenamiento: ${err.message}`));
-if ("serviceWorker" in navigator && navigator.serviceWorker.controller)
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!seg) location.reload(); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(err => say(`Sin modo offline: ${err.message}`));
+const summary = () => `${songs.length} ${songs.length === 1 ? "canción" : "canciones"}` + (units.length > 1 ? ". Hay formatos distintos: puede pararse entre algunas con la pantalla bloqueada" : "");

@@ -43,7 +43,7 @@ const Mp4 = (() => {
       const text = key => { const d = data(key); return d ? new TextDecoder().decode(new Uint8Array(v.buffer, d[0] + 8, d[1] - d[0] - 8)).normalize("NFC").trim() : ""; };
       const c = data("covr");
       return {
-        title: text("\u00a9nam"), artist: text("\u00a9ART"), album: text("\u00a9alb"),
+        title: text("\u00a9nam"), artist: text("\u00a9ART"), album: text("\u00a9alb"), lyrics: text("\u00a9lyr"),
         cover: c ? { start: base + c[0] + 8, end: base + c[1], type: v.getUint32(c[0]) === 14 ? "image/png" : "image/jpeg" } : null
       };
     } catch { return {}; }
