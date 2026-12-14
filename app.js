@@ -78,6 +78,21 @@ const parsed = new Map(); // id -> sample tables, or null
 let units = [];           // { url, segs: [{ song, start, end }] }
 let unit = null, seg = null;
 let building = Promise.resolve();
+let shuffle = localStorage.getItem("shuffle") === "1";
+
+// The shuffled order is baked into the joined file, current song first, so it
+// also works with the screen locked.
+function queueOrder() {
+  const list = [...songs];
+  if (!shuffle) return list;
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  const i = seg ? list.findIndex(s => s.id === seg.song.id) : -1;
+  if (i > 0) list.unshift(...list.splice(i, 1));
+  return list;
+}
 
 async function audioBlob(song) {
   const data = await loadAudio(song.id);
@@ -106,7 +121,7 @@ async function makeUnits(list) {
 }
 function rebuild() {
   building = building.then(async () => {
-    const fresh = await makeUnits([...songs]), old = units;
+    const fresh = await makeUnits(queueOrder()), old = units;
     units = fresh;
     const playing = !audio.paused;
     const at = seg && fresh.find(u => u.segs.some(s => s.song.id === seg.song.id));
@@ -162,6 +177,15 @@ const jump = t => { const d = length(); if (isFinite(d)) audio.currentTime = seg
 const prev = () => { if (elapsed() > 3) jump(0); else play(neighbour(-1)); };
 
 $("play").onclick = toggle;
+$("shuffle").onclick = () => {
+  shuffle = !shuffle;
+  localStorage.setItem("shuffle", shuffle ? "1" : "0");
+  // With nothing loaded, start on a random song right away: iOS only allows
+  // the first play() directly inside the tap.
+  if (shuffle && !seg && units.length) { const list = order(); play(list[Math.floor(Math.random() * list.length)]); }
+  render();
+  rebuild();
+};
 $("next").onclick = next;
 $("prev").onclick = prev;
 audio.addEventListener("ended", next); // only between units of different formats
@@ -214,6 +238,8 @@ if ("mediaSession" in navigator) {
 function say(text) { $("status").textContent = text; }
 function render() {
   $("empty").hidden = songs.length > 0;
+  $("shuffle").hidden = songs.length < 2;
+  $("shuffle").setAttribute("aria-pressed", shuffle);
   $("list").replaceChildren(...songs.map(song => {
     const li = document.createElement("li");
     li.classList.toggle("active", !!seg && song.id === seg.song.id);

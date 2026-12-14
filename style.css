@@ -26,3 +26,6 @@ footer{background:var(--panel);padding:14px 18px calc(env(safe-area-inset-bottom
 .controls{display:flex;justify-content:center;gap:28px}
 .controls button{width:56px;height:56px}
 .controls svg{width:32px;height:32px;fill:currentColor}
+#shuffle{display:flex;align-items:center;gap:8px;min-height:44px;margin:4px 18px 8px;padding:0 16px;border:1px solid var(--dim);border-radius:8px;color:var(--dim)}
+#shuffle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#shuffle[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
