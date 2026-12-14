@@ -192,6 +192,7 @@ async function analyse() {
       const song = missing.find(s => seg && s.id === seg.song.id) || missing[0];
       if (!song) break;
       if (document.hidden) await new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }));
+      while (audio.seeking || (pending !== null && !audio.paused)) await new Promise(ok => setTimeout(ok, 500));
       let wave = [];
       if (localStorage.getItem("waveTry") !== String(song.id)) {
         localStorage.setItem("waveTry", song.id);
@@ -255,7 +256,7 @@ function rebuild() {
 const now = () => pending ?? audio.currentTime;
 const elapsed = () => seg ? Math.max(0, now() - seg.start) : 0;
 const length = () => seg ? (isFinite(seg.end) ? seg.end : audio.duration) - seg.start : NaN;
-let pending = null; // position waiting for the file to load
+let pending = null; // position asked for and not reached yet
 
 function load(u, s, offset, start) {
   unit = u;
@@ -265,27 +266,76 @@ function load(u, s, offset, start) {
   const t = s.start + offset + (s.start && !offset ? 0.02 : 0);
   seekTo(t);
   show(s);
-  if (start) audio.play().catch(err => { if (err.name !== "AbortError") say(`No se pudo reproducir: ${err.message}`); });
+  if (start) begin();
 }
-// Before the file loads the position is only noted; muted so that the start of
-// the queue is not heard meanwhile.
+// iOS can hang on a seek made before playback has started, and every later seek
+// then queues behind it: the old song keeps sounding and taps do nothing. So
+// while paused the position is only noted, and the player moves on play.
 function seekTo(t) {
-  if (audio.readyState >= 1) { pending = null; audio.currentTime = t; }
-  else { pending = t; audio.muted = true; position(); }
+  pending = t;
+  tries = 0;
+  if (!audio.paused) go();
+  position();
 }
-audio.addEventListener("loadedmetadata", () => {
-  if (pending !== null) { audio.currentTime = pending; pending = null; }
+let tries = 0, watch = 0;
+function go() {
+  if (pending === null) return;
+  clearTimeout(watch);
+  watch = setTimeout(check, 2000);
+  if (audio.readyState >= 1) audio.currentTime = pending;
+  else audio.muted = true; // the start of the queue must not be heard meanwhile
+}
+const arrived = () => pending === null || (!audio.seeking && audio.currentTime > pending - 1 && audio.currentTime < pending + 8);
+function settleSeek() {
+  if (!arrived()) return false;
+  clearTimeout(watch);
+  pending = null;
   audio.muted = false;
-});
+  return true;
+}
+// Rescue for a seek that got lost: ask again, then reopen the file and, as a
+// last resort, seek only once it is already playing (muted).
+function check() {
+  if (settleSeek() || audio.paused) return;
+  if (audio.readyState < 1 && tries < 1) { tries++; watch = setTimeout(check, 4000); return; }
+  if (++tries > 4) {
+    say(`No se pudo saltar a la canción (${audio.readyState}/${audio.seeking ? 1 : 0}/${Math.round(audio.currentTime)}/${Math.round(pending)})`);
+    pending = null;
+    audio.muted = false;
+    return;
+  }
+  if (tries > 1 || audio.seeking) {
+    audio.src = unit.url;
+    audio.muted = true;
+    watch = setTimeout(check, 3000);
+    begin(false);
+  }
+  else go();
+}
+function begin(move = true) {
+  if (move) go();
+  return audio.play().catch(err => {
+    if (err.name === "NotAllowedError") say("Toca el botón de reproducir para empezar.");
+    else if (err.name !== "AbortError") say(`No se pudo reproducir: ${err.message}`);
+  });
+}
+audio.addEventListener("loadedmetadata", () => { if (pending !== null && !audio.paused && tries < 2) go(); });
+audio.addEventListener("playing", () => { if (pending !== null && !audio.seeking && !settleSeek()) go(); });
+audio.addEventListener("seeked", settleSeek);
+audio.addEventListener("play", () => { if (pending !== null && !audio.seeking && tries < 2) go(); });
+let asked = null; // only the last song tapped while preparing is played
 async function play(song) {
   if (!song) return;
+  asked = song;
   const find = () => units.find(u => u.segs.some(s => s.song.id === song.id));
   let u = find();
-  if (!u) { say("Preparando la música…"); await building; say(""); u = find(); }
+  if (!u) { say("Preparando la música…"); await building; say(""); if (asked !== song) return; u = find(); }
   if (u) load(u, u.segs.find(s => s.song.id === song.id), 0, true);
 }
 function stop() {
   audio.pause();
+  clearTimeout(watch);
+  audio.muted = false;
   seg = unit = pending = null;
   localStorage.removeItem("place");
   onStop();
@@ -295,7 +345,7 @@ function neighbour(step) {
   const list = order(), i = list.findIndex(s => seg && s.id === seg.song.id);
   return list.length ? list[(i + step + list.length) % list.length] : null;
 }
-const toggle = () => audio.paused ? audio.play().catch(err => say(err.message)) : audio.pause();
+const toggle = () => { if (audio.paused) begin(); else audio.pause(); };
 const next = () => play(neighbour(1));
 const jump = t => { const d = length(); if (isFinite(d)) seekTo(seg.start + Math.min(Math.max(t, 0.02), Math.max(d - 0.3, 0.02))); };
 const prev = () => { if (elapsed() > 3) jump(0); else play(neighbour(-1)); };
@@ -355,7 +405,7 @@ function resume() {
 
 const clock = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00";
 function position() {
-  if (!unit || audio.seeking) return;
+  if (!unit || (pending === null && audio.seeking)) return;
   const here = unit.segs.find(s => now() < s.end) || unit.segs[unit.segs.length - 1];
   if (here !== seg) show(here);
   const d = length();
@@ -373,7 +423,7 @@ function lockScreenControls() {
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch {} };
   on("seekbackward", null);
   on("seekforward", null);
-  on("play", () => audio.play().catch(() => {}));
+  on("play", () => begin());
   on("pause", () => audio.pause());
   on("nexttrack", next);
   on("previoustrack", prev);

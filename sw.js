@@ -1,4 +1,4 @@
-const CACHE = "mi-musica-v6";
+const CACHE = "mi-musica-v6.1";
 const FILES = ["./", "index.html", "style.css", "mp4.js", "app.js", "ui.js", "geist-latin.woff2", "geist-latin-ext.woff2", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
