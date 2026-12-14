@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mi Música</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mi Música">
+<meta name="theme-color" content="#14201d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Mi Música</h1>
+  <label class="import">Importar<input id="file" type="file" multiple accept="audio/*,.m4a,.mp3,.opus,.wav"></label>
+</header>
+<p id="status" role="status"></p>
+<main>
+  <p id="empty" hidden>Aún no hay canciones. Toca Importar y elige archivos de audio.</p>
+  <ul id="list"></ul>
+</main>
+<footer id="player" hidden>
+  <div id="now"><strong id="title"></strong><span id="artist"></span></div>
+  <div class="seek"><span id="cur">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Posición"><span id="dur">0:00</span></div>
+  <div class="controls">
+    <button id="prev" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
+    <button id="play" aria-label="Reproducir"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
+    <button id="next" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M16 5h3v14h-3zM4 5v14l11-7z"/></svg></button>
+  </div>
+</footer>
+<audio id="audio" preload="auto"></audio>
+<script src="app.js"></script>
+</body>
+</html>
