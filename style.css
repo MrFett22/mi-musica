@@ -5,6 +5,7 @@ html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;height:100dvh;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif}
 header{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 14px) 18px 10px}
 h1{margin:0;font-size:26px}
+h1 small{font-size:13px;font-weight:400;color:var(--dim)}
 .import{position:relative;overflow:hidden;background:var(--accent);color:#221800;font-weight:600;padding:11px 18px;border-radius:8px;cursor:pointer}
 .import input{position:absolute;inset:0;opacity:0;font-size:0;cursor:pointer}
 .import:focus-within,button:focus-visible{outline:2px solid var(--text);outline-offset:2px}

@@ -3,10 +3,7 @@ const $ = id => document.getElementById(id);
 const audio = $("audio");
 const ICON = { play: "M7 4v16l13-8z", pause: "M6 4h4v16H6zM14 4h4v16h-4z" };
 let songs = [];          // metadata only; audio stays in IndexedDB
-let current = null;      // id of the loaded song
 let seeking = false;
-let request = 0;         // ignores slow loads superseded by a newer tap
-const urls = new Map();  // id -> blob URL for the current song and its neighbours
 
 // ---- storage ----
 const dbReady = new Promise((ok, fail) => {
@@ -33,6 +30,7 @@ const loadAudio = id => tx("readonly", (s, a, set) => { a.get(id).onsuccess = e 
 const saveSong = (meta, data) => tx("readwrite", (s, a) => {
   s.add(meta).onsuccess = e => a.put(data, e.target.result);
 });
+const saveAudio = (id, blob) => tx("readwrite", (s, a) => { a.put(blob, id); });
 const removeSong = id => tx("readwrite", (s, a) => { s.delete(id); a.delete(id); });
 
 // ---- import ----
@@ -57,7 +55,7 @@ $("file").addEventListener("change", async e => {
     if (!meta.type.startsWith("audio/")) { failed.push(`${meta.name} (no es audio)`); continue; }
     if (songs.some(s => s.name === meta.name && s.size === meta.size)) { repeated++; continue; }
     try {
-      await saveSong(meta, await file.arrayBuffer());
+      await saveSong(meta, new Blob([await file.arrayBuffer()], { type: meta.type }));
       songs.push(meta);
       added++;
     } catch (err) {
@@ -67,80 +65,141 @@ $("file").addEventListener("change", async e => {
   e.target.value = "";
   if (added && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await refresh();
-  preload();
+  if (added) await rebuild();
   say(`${added} importadas` + (repeated ? `, ${repeated} ya estaban` : "") + (failed.length ? `. No se pudo: ${failed.join(", ")}` : ""));
 });
 
-// ---- playback ----
-const indexOf = id => songs.findIndex(s => s.id === id);
-const neighbour = step => songs.length ? songs[(indexOf(current) + step + songs.length) % songs.length] : null;
+// ---- queue ----
+// Consecutive songs in the same format are joined into one continuous file (a
+// "unit"). Moving between songs of a unit is only a seek, so playback survives
+// a locked screen. Any other format is a unit of its own.
+const MAX_BYTES = 3.5e9; // joined files use 32-bit offsets
+const parsed = new Map(); // id -> sample tables, or null
+let units = [];           // { url, segs: [{ song, start, end }] }
+let unit = null, seg = null;
+let building = Promise.resolve();
 
-async function urlFor(song) {
-  if (urls.has(song.id)) return urls.get(song.id);
+async function audioBlob(song) {
   const data = await loadAudio(song.id);
-  if (!data) throw new Error("No se encontró el audio guardado");
-  if (!urls.has(song.id)) urls.set(song.id, URL.createObjectURL(new Blob([data], { type: song.type })));
-  return urls.get(song.id);
+  if (!data) throw new Error(`Falta el audio de ${song.title}`);
+  if (data instanceof Blob) return data;
+  // Version 1 stored raw bytes; a Blob can stay on disk instead of in memory.
+  const blob = new Blob([data], { type: song.type });
+  await saveAudio(song.id, blob);
+  return loadAudio(song.id);
 }
-// Neighbours are kept ready because iOS may suspend the page between songs
-// when the screen is locked; a ready URL lets "ended" start the next at once.
-async function preload() {
-  if (current === null) return;
-  const keep = [neighbour(0), neighbour(1), neighbour(-1)].filter(Boolean);
-  const ids = new Set(keep.map(s => s.id));
-  for (const [id, url] of urls) if (!ids.has(id)) { URL.revokeObjectURL(url); urls.delete(id); }
-  for (const s of keep) await urlFor(s).catch(() => {});
-}
-function start(song, url) {
-  current = song.id;
-  audio.src = url;
-  audio.play().catch(err => { if (err.name !== "AbortError") say(`No se pudo reproducir: ${err.message}`); });
-  $("player").hidden = false;
-  $("title").textContent = song.title;
-  $("artist").textContent = song.artist;
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: song.title, artist: song.artist,
-      artwork: [{ src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }]
-    });
+async function makeUnits(list) {
+  const out = [];
+  let run = null;
+  for (const song of list) {
+    let blob;
+    try { blob = parsed.get(song.id)?.blob || await audioBlob(song); } catch (err) { say(err.message); continue; }
+    if (!parsed.has(song.id)) parsed.set(song.id, await Mp4.parse(blob));
+    const p = parsed.get(song.id);
+    if (p && run && run.key === p.key && run.bytes + p.blob.size < MAX_BYTES) { run.parts.push(p); run.bytes += p.blob.size; }
+    else out.push(run = { key: p && p.key, parts: p ? [p] : null, blob, bytes: blob.size, segs: [] });
+    const from = run.segs.length ? run.segs[run.segs.length - 1].end : 0;
+    run.segs.push({ song, start: from, end: p ? from + p.seconds : Infinity });
+    if (!p) run = null;
   }
-  render();
-  preload();
+  return out.map(u => ({ segs: u.segs, url: URL.createObjectURL(u.parts ? Mp4.join(u.parts) : u.blob) }));
 }
-function play(song) {
+function rebuild() {
+  building = building.then(async () => {
+    const fresh = await makeUnits([...songs]), old = units;
+    units = fresh;
+    const playing = !audio.paused;
+    const at = seg && fresh.find(u => u.segs.some(s => s.song.id === seg.song.id));
+    if (at) load(at, at.segs.find(s => s.song.id === seg.song.id), elapsed(), playing);
+    else if (seg) stop();
+    else if (fresh.length) { unit = null; audio.src = fresh[0].url; }
+    old.forEach(u => URL.revokeObjectURL(u.url));
+  }).catch(err => say(`No se pudo preparar la música: ${err.message}`));
+  return building;
+}
+
+// ---- playback ----
+const elapsed = () => seg ? Math.max(0, audio.currentTime - seg.start) : 0;
+const length = () => seg ? (isFinite(seg.end) ? seg.end : audio.duration) - seg.start : NaN;
+let pending = null; // position waiting for the file to load
+
+function load(u, s, offset, start) {
+  unit = u;
+  if (audio.src !== u.url) audio.src = u.url;
+  audio.loop = units.length === 1; // one unit: the queue repeats without ever ending
+  // The small margin keeps rounding from landing on the previous song.
+  const t = s.start + offset + (s.start && !offset ? 0.02 : 0);
+  if (audio.readyState >= 1) { pending = null; audio.currentTime = t; }
+  else { pending = t; audio.muted = true; }
+  show(s);
+  if (start) audio.play().catch(err => { if (err.name !== "AbortError") say(`No se pudo reproducir: ${err.message}`); });
+}
+audio.addEventListener("loadedmetadata", () => {
+  if (pending !== null) { audio.currentTime = pending; pending = null; }
+  audio.muted = false;
+});
+async function play(song) {
   if (!song) return;
-  const mine = ++request;
-  if (urls.has(song.id)) return start(song, urls.get(song.id));
-  urlFor(song).then(url => { if (mine === request) start(song, url); }, err => say(err.message));
+  const find = () => units.find(u => u.segs.some(s => s.song.id === song.id));
+  let u = find();
+  if (!u) { say("Preparando la música…"); await building; say(""); u = find(); }
+  if (u) load(u, u.segs.find(s => s.song.id === song.id), 0, true);
+}
+function stop() {
+  audio.pause();
+  seg = unit = null;
+  $("player").hidden = true;
+  render();
+}
+const order = () => units.flatMap(u => u.segs.map(s => s.song));
+function neighbour(step) {
+  const list = order(), i = list.findIndex(s => seg && s.id === seg.song.id);
+  return list.length ? list[(i + step + list.length) % list.length] : null;
 }
 const toggle = () => audio.paused ? audio.play().catch(err => say(err.message)) : audio.pause();
 const next = () => play(neighbour(1));
-const prev = () => { if (audio.currentTime > 3) audio.currentTime = 0; else play(neighbour(-1)); };
+const jump = t => { const d = length(); if (isFinite(d)) audio.currentTime = seg.start + Math.min(Math.max(t, 0.02), Math.max(d - 0.3, 0.02)); };
+const prev = () => { if (elapsed() > 3) jump(0); else play(neighbour(-1)); };
 
 $("play").onclick = toggle;
 $("next").onclick = next;
 $("prev").onclick = prev;
-audio.addEventListener("ended", next);
-audio.addEventListener("error", () => { if (audio.getAttribute("src")) say("Este archivo no se puede reproducir en este dispositivo."); });
+audio.addEventListener("ended", next); // only between units of different formats
+audio.addEventListener("error", () => { if (seg) say("Este archivo no se puede reproducir en este dispositivo."); });
 for (const ev of ["play", "pause"]) audio.addEventListener(ev, () => {
   $("play").querySelector("path").setAttribute("d", audio.paused ? ICON.play : ICON.pause);
   $("play").setAttribute("aria-label", audio.paused ? "Reproducir" : "Pausar");
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
 });
 
+function show(s) {
+  seg = s;
+  $("player").hidden = false;
+  $("title").textContent = s.song.title;
+  $("artist").textContent = s.song.artist;
+  if ("mediaSession" in navigator) navigator.mediaSession.metadata = new MediaMetadata({
+    title: s.song.title, artist: s.song.artist,
+    artwork: [{ src: new URL("icon-512.png", location.href).href, sizes: "512x512", type: "image/png" }]
+  });
+  render();
+}
 const clock = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00";
 function position() {
-  const d = audio.duration;
+  if (!unit || pending !== null || audio.seeking) return;
+  const now = unit.segs.find(s => audio.currentTime < s.end) || unit.segs[unit.segs.length - 1];
+  if (now !== seg) show(now);
+  const d = length();
   $("dur").textContent = clock(d);
+  if (!(d > 0 && isFinite(d))) return;
+  if ("mediaSession" in navigator && navigator.mediaSession.setPositionState)
+    navigator.mediaSession.setPositionState({ duration: d, position: Math.min(elapsed(), d), playbackRate: 1 });
   if (seeking) return;
-  $("cur").textContent = clock(audio.currentTime);
-  $("seek").value = d > 0 && isFinite(d) ? audio.currentTime / d * 1000 : 0;
-  if (d > 0 && isFinite(d) && "mediaSession" in navigator && navigator.mediaSession.setPositionState)
-    navigator.mediaSession.setPositionState({ duration: d, position: Math.min(audio.currentTime, d), playbackRate: audio.playbackRate });
+  $("cur").textContent = clock(elapsed());
+  $("seek").value = elapsed() / d * 1000;
 }
 for (const ev of ["timeupdate", "durationchange", "seeked"]) audio.addEventListener(ev, position);
-$("seek").addEventListener("input", e => { seeking = true; $("cur").textContent = clock(e.target.value / 1000 * audio.duration); });
-$("seek").addEventListener("change", e => { seeking = false; if (isFinite(audio.duration)) audio.currentTime = e.target.value / 1000 * audio.duration; });
+$("seek").addEventListener("input", e => { seeking = true; $("cur").textContent = clock(e.target.value / 1000 * length()); });
+$("seek").addEventListener("change", e => { seeking = false; jump(e.target.value / 1000 * length()); });
 
 if ("mediaSession" in navigator) {
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch {} };
@@ -148,7 +207,7 @@ if ("mediaSession" in navigator) {
   on("pause", () => audio.pause());
   on("nexttrack", next);
   on("previoustrack", prev);
-  on("seekto", e => { audio.currentTime = e.seekTime; });
+  on("seekto", e => jump(e.seekTime));
 }
 
 // ---- screen ----
@@ -157,7 +216,7 @@ function render() {
   $("empty").hidden = songs.length > 0;
   $("list").replaceChildren(...songs.map(song => {
     const li = document.createElement("li");
-    li.classList.toggle("active", song.id === current);
+    li.classList.toggle("active", !!seg && song.id === seg.song.id);
     const b = document.createElement("button");
     b.className = "song";
     const t = document.createElement("strong"), a = document.createElement("span");
@@ -178,23 +237,24 @@ async function del(song) {
   if (!confirm(`¿Quitar "${song.title}" de la app?`)) return;
   await removeSong(song.id);
   say(`Se quitó "${song.title}"`);
-  if (song.id === current) {
-    request++;
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
-    current = null;
-    $("player").hidden = true;
-  }
-  if (urls.has(song.id)) { URL.revokeObjectURL(urls.get(song.id)); urls.delete(song.id); }
+  parsed.delete(song.id);
+  if (seg && seg.song.id === song.id) stop();
   await refresh();
-  preload();
+  await rebuild();
 }
 async function refresh() {
   songs = await loadSongs();
   songs.sort((a, b) => a.artist.localeCompare(b.artist, "es") || a.title.localeCompare(b.title, "es"));
   render();
 }
-refresh().then(() => { if (songs.length) say(`${songs.length} canciones guardadas en este dispositivo`); },
+refresh().then(async () => {
+  if (!songs.length) return;
+  say("Preparando la música…");
+  await rebuild();
+  const apart = units.length - 1;
+  say(`${songs.length} canciones guardadas` + (apart > 0 ? ". Hay formatos distintos: puede pararse entre algunas con la pantalla bloqueada" : ""));
+},
   err => say(`No se pudo abrir el almacenamiento: ${err.message}`));
+if ("serviceWorker" in navigator && navigator.serviceWorker.controller)
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!seg) location.reload(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(err => say(`Sin modo offline: ${err.message}`));
