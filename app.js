@@ -83,16 +83,35 @@ let unit = null, seg = null;
 let building = Promise.resolve();
 let shuffle = localStorage.getItem("shuffle") === "1";
 
+// ---- playlists ----
+// [{ id, name, songs: [song ids] }]. "Me gusta" always exists and goes first.
+const LIKES = "likes";
+let lists = [];
+try { lists = JSON.parse(localStorage.getItem("lists")) || []; } catch {}
+if (!lists.some(l => l.id === LIKES)) lists.unshift({ id: LIKES, name: "Me gusta", songs: [] });
+let source = localStorage.getItem("source") || null; // list that is playing, or null for every song
+const listOf = id => lists.find(l => l.id === id);
+const songsOf = list => list.songs.map(id => songs.find(s => s.id === id)).filter(Boolean);
+const saveLists = () => localStorage.setItem("lists", JSON.stringify(lists));
+function createList(name) {
+  const list = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, songs: [] };
+  lists.push(list);
+  saveLists();
+  return list;
+}
+
 // The shuffled order is baked into the joined file, current song first, so it
 // also works with the screen locked.
-function queueOrder() {
-  const list = [...songs];
+function queueOrder(current) {
+  const list = source ? songsOf(listOf(source)) : [...songs];
+  // Taken off the list while it plays: let it finish, where it was.
+  if (current && !list.includes(current)) list.splice(Math.max(order().findIndex(s => s.id === current.id), 0), 0, current);
   if (!shuffle) return list;
   for (let i = list.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [list[i], list[j]] = [list[j], list[i]];
   }
-  const i = seg ? list.findIndex(s => s.id === seg.song.id) : -1;
+  const i = list.indexOf(current);
   if (i > 0) list.unshift(...list.splice(i, 1));
   return list;
 }
@@ -237,18 +256,29 @@ function makeUnits(list) {
   }
   return out.map(u => ({ segs: u.segs, url: URL.createObjectURL(u.parts ? Mp4.join(u.parts) : u.blob) }));
 }
-function rebuild() {
+// Puts the queue in the player. Must stay synchronous: iOS only allows the
+// first play() directly inside the tap.
+function swap(song, offset, start) {
+  if (source && !(listOf(source) && songsOf(listOf(source)).length)) source = null;
+  const old = units;
+  units = makeUnits(queueOrder(song));
+  built = queueKey();
+  localStorage.setItem("source", source || "");
+  const at = song && units.find(u => u.segs.some(s => s.song.id === song.id));
+  if (at) load(at, at.segs.find(s => s.song.id === song.id), offset, start);
+  else if (seg) stop();
+  else { unit = null; if (units.length) audio.src = units[0].url; }
+  old.forEach(u => URL.revokeObjectURL(u.url));
+}
+let built = "", busy = 0;
+const queueKey = () => `${source}|${(source && listOf(source) ? listOf(source).songs : songs.map(s => s.id)).join()}`;
+function rebuild(force) {
+  busy++;
   building = building.then(async () => {
     await prepare([...songs]);
-    const fresh = makeUnits(queueOrder()), old = units;
-    units = fresh;
-    const playing = !audio.paused;
-    const at = seg && fresh.find(u => u.segs.some(s => s.song.id === seg.song.id));
-    if (at) load(at, at.segs.find(s => s.song.id === seg.song.id), elapsed(), playing);
-    else if (seg) stop();
-    else if (fresh.length) { unit = null; audio.src = fresh[0].url; }
-    old.forEach(u => URL.revokeObjectURL(u.url));
-  }).catch(err => say(`No se pudo preparar la música: ${err.message}`));
+    if (!force && units.length && built === queueKey()) return;
+    swap(seg && songs.find(s => s.id === seg.song.id), elapsed(), !audio.paused);
+  }).catch(err => say(`No se pudo preparar la música: ${err.message}`)).finally(() => { busy--; });
   return building;
 }
 
@@ -332,6 +362,17 @@ async function play(song) {
   if (!u) { say("Preparando la música…"); await building; say(""); if (asked !== song) return; u = find(); }
   if (u) load(u, u.segs.find(s => s.song.id === song.id), 0, true);
 }
+// Plays a song as part of a list, or of all the songs when "from" is null.
+async function playFrom(from, song, force) {
+  if (!force && from === source && units.length && built === queueKey()) return play(song);
+  source = from;
+  if (!busy) return swap(song, 0, true);
+  asked = song;
+  say("Preparando la música…");
+  await rebuild(force);
+  say("");
+  if (asked === song) play(song);
+}
 function stop() {
   audio.pause();
   clearTimeout(watch);
@@ -350,14 +391,17 @@ const next = () => play(neighbour(1));
 const jump = t => { const d = length(); if (isFinite(d)) seekTo(seg.start + Math.min(Math.max(t, 0.02), Math.max(d - 0.3, 0.02))); };
 const prev = () => { if (elapsed() > 3) jump(0); else play(neighbour(-1)); };
 
+function setShuffle(on) {
+  shuffle = on;
+  localStorage.setItem("shuffle", on ? "1" : "0");
+}
 function toggleShuffle() {
-  shuffle = !shuffle;
-  localStorage.setItem("shuffle", shuffle ? "1" : "0");
+  setShuffle(!shuffle);
   // With nothing loaded, start on a random song right away: iOS only allows
   // the first play() directly inside the tap.
   if (shuffle && !seg && units.length) { const list = order(); play(list[Math.floor(Math.random() * list.length)]); }
   mark();
-  rebuild();
+  rebuild(true);
 }
 audio.addEventListener("ended", next); // only between units of different formats
 audio.addEventListener("error", () => { if (seg) say("Este archivo no se puede reproducir en este dispositivo."); });

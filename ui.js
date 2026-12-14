@@ -15,7 +15,7 @@ function el(tag, cls, text) {
 let view = "library"; // library, player or words
 function open(name) {
   view = name;
-  if (name === "library") renderRecent();
+  if (name === "library") { renderRecent(); if (tab === "lists") renderLists(); }
   $("player").classList.toggle("open", name !== "library");
   $("words").classList.toggle("open", name === "words");
   $("library").inert = $("mini").inert = name !== "library";
@@ -26,6 +26,7 @@ function open(name) {
 }
 const ACTIONS = {
   play: toggle, next, prev, shuffle: toggleShuffle,
+  queue: () => { open("library"); if (source) showList(source); else showTab("songs"); },
   player: () => open("player"), words: () => open("words"), library: () => open("library"),
   search: () => {
     const show = $("find").hidden;
@@ -38,7 +39,9 @@ document.addEventListener("click", e => {
   if (b) ACTIONS[b.dataset.do]();
 });
 addEventListener("keydown", e => {
-  if (e.key === "Escape" && !$("menu").open && view !== "library") open(view === "words" ? "player" : "library");
+  if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+  if (view !== "library") open(view === "words" ? "player" : "library");
+  else if (tab === "detail") showTab("lists");
 });
 
 // ---- library ----
@@ -66,39 +69,47 @@ function label(song) {
   text.append(el("strong", "", song.title), el("small", "", song.artist || "Artista desconocido"));
   return text;
 }
+const searchText = song => plain(`${song.title} ${song.artist} ${song.album || ""}`);
+const matches = (li, text) => plain(text).split(/\s+/).filter(Boolean).every(w => li.dataset.text.includes(w));
+function songRow(song, list) {
+  const li = el("li"), b = el("button", "song"), more = el("button", "more");
+  li.dataset.id = song.id;
+  b.append(picture(song), label(song));
+  b.onclick = () => playFrom(list ? list.id : null, song);
+  more.innerHTML = '<svg class="ic"><use href="#i-more"/></svg>';
+  more.setAttribute("aria-label", `Opciones de ${song.title}`);
+  more.onclick = () => showMenu(song, list);
+  li.append(b, more);
+  return li;
+}
 function render() {
   $("empty").hidden = songs.length > 0;
-  $("mix").hidden = $("openSearch").hidden = songs.length < 2;
+  $("mix").hidden = songs.length < 2;
   rows.clear();
   $("list").replaceChildren(...songs.map(song => {
-    const li = el("li"), b = el("button", "song"), more = el("button", "more");
-    b.append(picture(song), label(song));
-    b.onclick = () => play(song);
-    more.innerHTML = '<svg class="ic"><use href="#i-more"/></svg>';
-    more.setAttribute("aria-label", `Opciones de ${song.title}`);
-    more.onclick = () => showMenu(song);
-    li.append(b, more);
-    li.dataset.text = plain(`${song.title} ${song.artist} ${song.album || ""}`);
+    const li = songRow(song);
+    li.dataset.text = searchText(song);
     rows.set(song.id, li);
     return li;
   }));
+  if (tab === "detail") renderDetail(); else showTab(tab);
   renderRecent();
   mark();
   filter();
 }
 function mark() {
   for (const b of all("[data-do=shuffle]")) b.setAttribute("aria-pressed", shuffle);
-  for (const [id, li] of rows) li.classList.toggle("active", !!seg && id === seg.song.id);
+  for (const li of all("#list li, #detailList li")) li.classList.toggle("active", !!seg && +li.dataset.id === seg.song.id);
 }
 function filter() {
-  const words = plain($("search").value).split(/\s+/).filter(Boolean);
+  const text = $("search").value;
   let found = 0;
   for (const li of rows.values()) {
-    li.hidden = !words.every(w => li.dataset.text.includes(w));
+    li.hidden = !matches(li, text);
     if (!li.hidden) found++;
   }
   $("none").hidden = found > 0 || !songs.length;
-  $("recent").classList.toggle("off", words.length > 0);
+  $("recent").classList.toggle("off", text.trim() !== "");
 }
 $("search").addEventListener("input", filter);
 $("search").addEventListener("keydown", e => { if (e.key === "Enter") e.target.blur(); });
@@ -118,26 +129,31 @@ function renderRecent() {
   $("recentRow").replaceChildren(...list.map(song => {
     const b = el("button");
     b.append(picture(song), label(song));
-    b.onclick = () => play(song);
+    b.onclick = () => playFrom(null, song);
     return b;
   }));
 }
 
 // ---- song menu ----
-let menuSong = null;
-function showMenu(song) {
+let menuSong = null, menuList = null;
+function showMenu(song, list) {
   menuSong = song;
+  menuList = list;
+  $("menuLike").textContent = listOf(LIKES).songs.includes(song.id) ? "Quitar de Me gusta" : "Me gusta";
+  $("menuOut").hidden = !list || list.id === LIKES;
   $("menuSong").replaceChildren(picture(song), label(song));
   $("menu").showModal();
 }
-$("menu").addEventListener("click", e => { if (e.target === $("menu")) $("menu").close(); });
-$("menuClose").onclick = () => $("menu").close();
+$("menuLike").onclick = () => { $("menu").close(); toggleIn(listOf(LIKES), menuSong); };
+$("menuAdd").onclick = () => { $("menu").close(); chooseLists(menuSong); };
+$("menuOut").onclick = () => { $("menu").close(); toggleIn(menuList, menuSong); };
 $("menuRemove").onclick = () => { $("menu").close(); del(menuSong); };
 async function del(song) {
   if (!confirm(`¿Quitar "${song.title}" de la app? Tendrás que importarla otra vez si la quieres de vuelta.`)) return;
   await removeSong(song.id);
   for (const map of [parsed, blobs, lyrics]) map.delete(song.id);
   dropThumb(song.id);
+  forget(song.id);
   if (seg && seg.song.id === song.id) stop();
   await refresh();
   await rebuild();
@@ -154,6 +170,8 @@ function onSong(song, changed) {
   root.style.setProperty("--h", h);
   root.style.setProperty("--s", s + "%");
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(root).backgroundColor;
+  markLiked();
+  showSource();
   if (changed || drawn !== song.id) { drawWave(song); drawWords(song); }
   mark();
   remember();
@@ -315,7 +333,9 @@ setInterval(() => { if (view === "words" && !document.hidden) follow(); }, 100);
 
 // ---- start ----
 async function refresh() {
-  songs = await loadSongs();
+  // Songs already in memory keep their object: the queue points to it.
+  const known = new Map(songs.map(s => [s.id, s]));
+  songs = (await loadSongs()).map(s => known.get(s.id) || s);
   sortSongs();
   render();
 }

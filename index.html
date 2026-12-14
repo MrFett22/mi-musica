@@ -26,24 +26,47 @@
 <symbol id="i-find" viewBox="0 0 24 24"><path class="ln" d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500L20 20"/></symbol>
 <symbol id="i-add" viewBox="0 0 24 24"><path class="ln" d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-down" viewBox="0 0 24 24"><path class="ln" d="M5 9l7 7 7-7"/></symbol>
+<symbol id="i-heart" viewBox="0 0 24 24"><path class="ln" d="M12 20S3.500 15 3.500 9.200A4.700 4.700 0 0 1 12 6.500a4.700 4.700 0 0 1 8.500 2.700C20.500 15 12 20 12 20z"/></symbol>
+<symbol id="i-heart-on" viewBox="0 0 24 24"><path d="M12 20.800S2.700 15.500 2.700 9.200A5.500 5.500 0 0 1 12 5.300a5.500 5.500 0 0 1 9.300 3.900c0 6.300-9.300 11.600-9.300 11.600z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path class="ln" style="stroke-width:2.500" d="M5.500 12.500l4.300 4.300L18.500 8"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path class="ln" style="stroke-width:2.500" d="M6.500 12h11"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><path class="ln" d="M5 9h14M5 15h14"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path class="ln" d="M15 5l-7 7 7 7"/></symbol>
 <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.500" cy="12" r="1.600"/><circle cx="12" cy="12" r="1.600"/><circle cx="18.500" cy="12" r="1.600"/></symbol>
 </defs></svg>
 
 <div id="library">
+  <div id="top">
   <header>
     <h1>Mi Música</h1>
     <button id="openSearch" class="round" data-do="search" aria-label="Buscar" hidden><svg class="ic"><use href="#i-find"/></svg></button>
-    <label class="round import" title="Importar canciones"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg><input id="file" type="file" multiple accept="audio/*,.m4a,.mp3,.opus,.wav" aria-label="Importar canciones"></label>
+    <label id="import" class="round import" title="Importar canciones"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg><input id="file" type="file" multiple accept="audio/*,.m4a,.mp3,.opus,.wav" aria-label="Importar canciones"></label>
   </header>
+  <div id="tabs"><button id="tabSongs" aria-pressed="true">Canciones</button><button id="tabLists" aria-pressed="false">Listas</button></div>
   <div id="find" hidden><input id="search" type="search" placeholder="Título, artista o álbum" aria-label="Buscar canciones" autocomplete="off" autocorrect="off" spellcheck="false"></div>
-  <main>
+  </div>
+  <main id="songsPane" class="pane">
     <section id="recent" hidden><h2>Escuchadas hace poco</h2><div id="recentRow"></div></section>
     <div id="bar"><p id="status" role="status"></p><button id="mix" data-do="shuffle" aria-pressed="false" hidden><svg class="ic" aria-hidden="true"><use href="#i-mix"/></svg>Aleatorio</button></div>
     <p id="empty" hidden>Aún no hay canciones. Toca el botón + y elige archivos de audio.</p>
     <p id="none" hidden>Ninguna canción coincide.</p>
-    <ul id="list"></ul>
-    <p id="version">Versión 6.1</p>
+    <ul id="list" class="rows"></ul>
+    <p id="version">Versión 7</p>
   </main>
+  <section id="listsPane" class="pane" aria-label="Listas" hidden>
+    <button id="newList" class="song"><span class="collage"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg></span><span class="label"><strong>Nueva lista</strong></span></button>
+    <ul id="lists" class="rows"></ul>
+  </section>
+  <section id="detail" class="pane" aria-label="Lista" hidden>
+    <div class="head"><button id="back" class="round" aria-label="Volver a las listas"><svg class="ic"><use href="#i-back"/></svg></button><button id="listMore" class="round" aria-label="Opciones de la lista"><svg class="ic"><use href="#i-more"/></svg></button></div>
+    <div id="detailCover"></div>
+    <h2 id="detailName"></h2>
+    <p id="detailInfo"></p>
+    <div id="detailPlay"><button id="playList" class="solid"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Reproducir</button><button id="mixList"><svg class="ic" aria-hidden="true"><use href="#i-mix"/></svg>Aleatorio</button></div>
+    <div id="detailTools"><button id="addSongs"><svg class="ic" aria-hidden="true"><use href="#i-add"/></svg>Agregar canciones</button><button id="arrange">Ordenar</button></div>
+    <p id="detailEmpty" hidden></p>
+    <ul id="detailList" class="rows"></ul>
+  </section>
 </div>
 
 <div id="mini">
@@ -53,7 +76,7 @@
 </div>
 
 <section id="player" class="sheet" aria-label="Reproductor">
-  <div class="top"><button class="round" data-do="library" aria-label="Cerrar el reproductor"><svg class="ic"><use href="#i-down"/></svg></button></div>
+  <div class="top"><button class="round" data-do="library" aria-label="Cerrar el reproductor"><svg class="ic"><use href="#i-down"/></svg></button><span id="from"></span><button id="songMore" class="round" aria-label="Opciones de la canción"><svg class="ic"><use href="#i-more"/></svg></button></div>
   <div id="covers"></div>
   <div class="about"><h2 data-title></h2><p data-artist></p></div>
   <div class="track"><svg class="wave" viewBox="0 0 340 60" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="Posición" aria-valuemin="0" aria-valuemax="100"></svg><div class="times"><span id="cur">0:00</span><span id="left">0:00</span></div></div>
@@ -62,9 +85,9 @@
     <button class="round big" data-do="prev" aria-label="Anterior"><svg class="ic"><use href="#i-prev"/></svg></button>
     <button class="disc main" data-do="play" aria-label="Reproducir"><svg class="ic"><use href="#i-play"/></svg></button>
     <button class="round big" data-do="next" aria-label="Siguiente"><svg class="ic"><use href="#i-next"/></svg></button>
-    <button class="round side" data-do="library" aria-label="Ver canciones"><svg class="ic"><use href="#i-list"/></svg></button>
+    <button class="round side" data-do="queue" aria-label="Ver canciones"><svg class="ic"><use href="#i-list"/></svg></button>
   </div>
-  <div class="foot"><button id="wordsOpen" data-do="words"><svg class="ic" aria-hidden="true"><use href="#i-words"/></svg>Letra</button></div>
+  <div class="foot"><button id="like" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-heart"/></svg>Me gusta</button><button id="wordsOpen" data-do="words"><svg class="ic" aria-hidden="true"><use href="#i-words"/></svg>Letra</button></div>
 </section>
 
 <section id="words" class="sheet" aria-label="Letra">
@@ -76,12 +99,36 @@
 
 <dialog id="menu" aria-label="Opciones de la canción">
   <div id="menuSong"></div>
-  <button id="menuRemove">Quitar de la app</button>
-  <button id="menuClose" autofocus>Cancelar</button>
+  <button id="menuLike">Me gusta</button>
+  <button id="menuAdd">Agregar a una lista</button>
+  <button id="menuOut">Quitar de esta lista</button>
+  <button id="menuRemove" class="bad">Quitar de la app</button>
+  <button data-close autofocus>Cancelar</button>
+</dialog>
+<dialog id="listMenu" aria-label="Opciones de la lista">
+  <div id="listMenuName"></div>
+  <button id="renameList">Cambiar nombre</button>
+  <button id="removeList" class="bad">Borrar lista</button>
+  <button data-close autofocus>Cancelar</button>
+</dialog>
+<dialog id="choose" aria-labelledby="chooseTitle">
+  <h2 id="chooseTitle"></h2>
+  <ul id="chooseList" class="rows"></ul>
+  <button id="chooseNew">Nueva lista</button>
+  <button data-close autofocus>Listo</button>
+</dialog>
+<dialog id="pick" aria-labelledby="pickTitle">
+  <div class="pickTop"><div class="label"><h2 id="pickTitle"></h2><small id="pickCount"></small></div><button data-close class="solid" autofocus>Listo</button></div>
+  <input id="pickSearch" type="search" placeholder="Título, artista o álbum" aria-label="Buscar canciones" autocomplete="off" autocorrect="off" spellcheck="false">
+  <ul id="pickList" class="rows"></ul>
+</dialog>
+<dialog id="nameDialog" aria-labelledby="nameTitle">
+  <form id="nameForm"><h2 id="nameTitle"></h2><input id="nameInput" maxlength="60" placeholder="Nombre de la lista" aria-label="Nombre de la lista" autocomplete="off" enterkeyhint="done"><div class="pair"><button type="button" data-close>Cancelar</button><button class="solid">Guardar</button></div></form>
 </dialog>
 <audio id="audio" preload="auto"></audio>
 <script src="mp4.js"></script>
 <script src="app.js"></script>
+<script src="lists.js"></script>
 <script src="ui.js"></script>
 </body>
 </html>
