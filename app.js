@@ -225,14 +225,21 @@ for (const ev of ["timeupdate", "durationchange", "seeked"]) audio.addEventListe
 $("seek").addEventListener("input", e => { seeking = true; $("cur").textContent = clock(e.target.value / 1000 * length()); });
 $("seek").addEventListener("change", e => { seeking = false; jump(e.target.value / 1000 * length()); });
 
-if ("mediaSession" in navigator) {
+// iOS drops these unless audio is already playing, and then falls back to its
+// own 10-second skip buttons. It forgets them again when the audio session
+// closes, so they are registered on every "playing", not once at startup.
+function lockScreenControls() {
+  if (!("mediaSession" in navigator)) return;
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch {} };
+  on("seekbackward", null);
+  on("seekforward", null);
   on("play", () => audio.play().catch(() => {}));
   on("pause", () => audio.pause());
   on("nexttrack", next);
   on("previoustrack", prev);
   on("seekto", e => jump(e.seekTime));
 }
+audio.addEventListener("playing", () => { lockScreenControls(); setTimeout(lockScreenControls, 500); });
 
 // ---- screen ----
 function say(text) { $("status").textContent = text; }
