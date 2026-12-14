@@ -21,20 +21,41 @@ const Mp4 = (() => {
     return out;
   }
 
-  // Returns the sample tables, or null when the file cannot be joined.
-  async function parse(blob) {
+  async function readMoov(blob) {
+    for (let p = 0; p + 8 <= blob.size;) {
+      const h = new DataView(await blob.slice(p, p + 16).arrayBuffer());
+      let size = h.getUint32(0), head = 8;
+      if (size === 1) { size = Number(h.getBigUint64(8)); head = 16; }
+      if (size === 0) size = blob.size - p;
+      if (size < 8) return null;
+      if (name(h, 4) === "moov") return { v: new DataView(await blob.slice(p + head, p + size).arrayBuffer()), base: p + head };
+      p += size;
+    }
+    return null;
+  }
+
+  // Title, album and where the cover sits in the file. Anything may be missing.
+  function tags({ v, base }) {
     try {
-      let moov = null;
-      for (let p = 0; p + 8 <= blob.size;) {
-        const h = new DataView(await blob.slice(p, p + 16).arrayBuffer());
-        let size = h.getUint32(0);
-        if (size === 1) size = Number(h.getBigUint64(8));
-        if (size === 0) size = blob.size - p;
-        if (size < 8) return null;
-        if (name(h, 4) === "moov") { moov = new DataView(await blob.slice(p + 8, p + size).arrayBuffer()); break; }
-        p += size;
-      }
-      if (!moov) return null;
+      const meta = children(v, ...children(v, 0, v.byteLength).udta).meta;
+      const list = children(v, ...children(v, meta[0] + 4, meta[1]).ilst);
+      const data = key => list[key] && children(v, ...list[key]).data;
+      const text = key => { const d = data(key); return d ? new TextDecoder().decode(new Uint8Array(v.buffer, d[0] + 8, d[1] - d[0] - 8)).normalize("NFC").trim() : ""; };
+      const c = data("covr");
+      return {
+        title: text("\u00a9nam"), artist: text("\u00a9ART"), album: text("\u00a9alb"),
+        cover: c ? { start: base + c[0] + 8, end: base + c[1], type: v.getUint32(c[0]) === 14 ? "image/png" : "image/jpeg" } : null
+      };
+    } catch { return {}; }
+  }
+  async function read(blob) {
+    const moov = await readMoov(blob).catch(() => null);
+    return moov ? { tables: tables(blob, moov.v), tags: tags(moov) } : { tables: null, tags: {} };
+  }
+
+  // Returns the sample tables, or null when the file cannot be joined.
+  function tables(blob, moov) {
+    try {
       const v = moov, at = (box, path) => path.reduce((b, k) => children(v, ...b)[k], box);
       const mdia = at([0, v.byteLength], ["trak", "mdia"]);
       const mdhd = at(mdia, ["mdhd"])[0];
@@ -118,5 +139,5 @@ const Mp4 = (() => {
     list.forEach((x, i) => v.setUint32(i * 4, x + add));
     return b;
   }
-  return { parse, join };
+  return { read, join };
 })();

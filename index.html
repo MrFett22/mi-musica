@@ -14,17 +14,21 @@
 </head>
 <body>
 <header>
-  <h1>Mi Música <small>v4</small></h1>
+  <h1>Mi Música <small>v5</small></h1>
   <label class="import">Importar<input id="file" type="file" multiple accept="audio/*,.m4a,.mp3,.opus,.wav"></label>
 </header>
 <p id="status" role="status"></p>
 <main>
-  <button id="shuffle" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c5 0 6 10 11 10H20M3 17h3.5c1.600 0 2.800-1 3.800-2.400M13.700 9.400C14.700 8 15.900 7 17.500 7H20M17.500 4l3 3-3 3M17.500 14l3 3-3 3"/></svg>Aleatorio</button>
+  <div id="tools" hidden>
+    <button id="shuffle" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c5 0 6 10 11 10H20M3 17h3.5c1.600 0 2.800-1 3.800-2.400M13.700 9.400C14.700 8 15.900 7 17.500 7H20M17.500 4l3 3-3 3M17.500 14l3 3-3 3"/></svg>Aleatorio</button>
+    <input id="search" type="search" placeholder="Buscar" aria-label="Buscar canciones" autocomplete="off" autocorrect="off" spellcheck="false">
+  </div>
+  <p id="none" hidden>Ninguna canción coincide.</p>
   <p id="empty" hidden>Aún no hay canciones. Toca Importar y elige archivos de audio.</p>
   <ul id="list"></ul>
 </main>
 <footer id="player" hidden>
-  <div id="now"><strong id="title"></strong><span id="artist"></span></div>
+  <div id="now"><img id="art" alt="" hidden><div><strong id="title"></strong><span id="artist"></span></div></div>
   <div class="seek"><span id="cur">0:00</span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Posición"><span id="dur">0:00</span></div>
   <div class="controls">
     <button id="prev" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
