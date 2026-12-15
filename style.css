@@ -21,7 +21,7 @@ header{display:flex;align-items:center;padding:calc(var(--top) + 14px) 14px 10px
 h1{flex:1;font-size:32px;font-weight:700;letter-spacing:-.025em;line-height:1.2}
 .import{position:relative;overflow:hidden;cursor:pointer}.import input{position:absolute;inset:0;width:100%;opacity:0;font-size:0;cursor:pointer}
 #find{padding:2px 24px 12px}
-#search,#pickSearch,#nameInput{width:100%;height:46px;padding:0 14px;border:0;border-radius:12px;background:var(--up);color:var(--tx);font:inherit;-webkit-appearance:none;appearance:none}#search::placeholder,#pickSearch::placeholder,#nameInput::placeholder{color:var(--dim);opacity:1}#search:focus,#pickSearch:focus,#nameInput:focus{outline:2px solid var(--off)}
+#search,#pickSearch,#nameInput,#pcCode{width:100%;height:46px;padding:0 14px;border:0;border-radius:12px;background:var(--up);color:var(--tx);font:inherit;-webkit-appearance:none;appearance:none}#search::placeholder,#pickSearch::placeholder,#nameInput::placeholder,#pcCode::placeholder{color:var(--dim);opacity:1}#search:focus,#pickSearch:focus,#nameInput:focus,#pcCode:focus{outline:2px solid var(--off)}
 .pane{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:calc(var(--end) + 24px)}.loaded .pane{padding-bottom:calc(max(var(--end),12px) + 100px)}
 #recent.off{display:none}#recent h2{padding:6px 24px 12px;font-size:18px;font-weight:600}
 #recentRow{display:flex;gap:14px;overflow-x:auto;scrollbar-width:none;padding:0 24px 16px}#recentRow::-webkit-scrollbar,#covers::-webkit-scrollbar,#lines::-webkit-scrollbar{display:none}
@@ -82,6 +82,8 @@ dialog h2{font-size:19px;font-weight:600;overflow-wrap:anywhere}#chooseTitle{pad
 #pick{width:100%;max-width:620px;height:100dvh;max-height:none;margin:0 auto;padding:calc(var(--top) + 10px) 0 0;border-radius:0;background:var(--b)}#pick[open]{display:flex;flex-direction:column}
 .pickTop{flex:none;display:flex;align-items:center;gap:14px;padding:6px 20px 12px 24px}.pickTop h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pickTop .solid{flex:none;min-height:44px;padding:0 20px;border-radius:12px;font-weight:600}
 #pickSearch{flex:none;width:calc(100% - 48px);margin:0 24px 10px}#pickList{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:calc(var(--end) + 20px)}
-#nameDialog{margin-top:16dvh;padding:20px}#nameInput{margin:14px 0 16px;background:var(--b)}.pair{display:flex;gap:10px}.pair button{flex:1;min-height:50px;border-radius:13px;font-weight:600}
+#nameDialog,#pcDialog{margin-top:16dvh;padding:20px}#nameInput{margin:14px 0 16px;background:var(--b)}.pair{display:flex;gap:10px}.pair button{flex:1;min-height:50px;border-radius:13px;font-weight:600}
 @media (prefers-reduced-motion:reduce){*{transition-duration:0s!important}}
 @media (max-height:620px){.about h2{font-size:22px;-webkit-line-clamp:1}.wave{height:44px}}
+#pcState{margin:8px 0 0;color:var(--dim);overflow-wrap:anywhere}#pcCode{margin:16px 0;background:var(--b)}#pcLinked button{display:block;width:100%;min-height:50px;margin-top:10px;border-radius:13px;font-weight:600}#pcLinked .bad{color:var(--bad)}#pcLinked button:not(.solid){background:var(--b)}
+.check{display:flex;align-items:center;gap:12px;min-height:50px;margin-top:6px;padding:0 4px;color:var(--dim)}.check input{width:22px;height:22px;margin:0;accent-color:var(--tx)}
