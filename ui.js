@@ -99,7 +99,8 @@ function render() {
 }
 function mark() {
   for (const b of all("[data-do=shuffle]")) b.setAttribute("aria-pressed", shuffle);
-  for (const li of all("#list li, #detailList li")) li.classList.toggle("active", !!seg && +li.dataset.id === seg.song.id);
+  for (const li of all("#list li.active, #detailList li.active")) li.classList.remove("active");
+  if (seg) for (const li of all(`#list li[data-id="${seg.song.id}"], #detailList li[data-id="${seg.song.id}"]`)) li.classList.add("active");
 }
 function filter() {
   const text = $("search").value;
@@ -124,7 +125,7 @@ function remember() {
 }
 audio.addEventListener("playing", remember);
 function renderRecent() {
-  const list = recentIds().map(id => songs.find(s => s.id === id)).filter(Boolean);
+  const list = recentIds().map(byId).filter(Boolean);
   $("recent").hidden = list.length < 3;
   $("recentRow").replaceChildren(...list.map(song => {
     const b = el("button");
@@ -295,12 +296,21 @@ function onWave(song) { if (seg && seg.song.id === song.id) { seg.song.wave = so
 
 // ---- lyrics ----
 let lines = [], line = -1, touchedAt = 0;
+// Lyrics are read from the file only when the song is shown.
+async function loadWords(song) {
+  try {
+    const { tags } = await Mp4.read(blobs.get(song.id) || await audioBlob(song));
+    lyrics.set(song.id, readLyrics(tags.lyrics));
+  } catch { lyrics.set(song.id, null); }
+  if (seg && seg.song.id === song.id) drawWords(song);
+}
 function drawWords(song) {
+  if (!lyrics.has(song.id)) { lyrics.set(song.id, undefined); loadWords(song); }
   const found = lyrics.get(song.id);
   lines = found ? found.lines : [];
   line = -1;
   $("wordsOpen").hidden = !lines.length;
-  $("noWords").hidden = lines.length > 0;
+  $("noWords").hidden = lines.length > 0 || found === undefined;
   $("lines").classList.toggle("plain", !!found && !found.timed);
   $("lines").scrollTop = 0;
   $("lines").replaceChildren(...lines.map(l => {

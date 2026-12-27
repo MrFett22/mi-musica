@@ -91,7 +91,12 @@ try { lists = JSON.parse(localStorage.getItem("lists")) || []; } catch {}
 if (!lists.some(l => l.id === LIKES)) lists.unshift({ id: LIKES, name: "Me gusta", songs: [] });
 let source = localStorage.getItem("source") || null; // list that is playing, or null for every song
 const listOf = id => lists.find(l => l.id === id);
-const songsOf = list => list.songs.map(id => songs.find(s => s.id === id)).filter(Boolean);
+let index = null, indexed = null;
+function byId(id) {
+  if (indexed !== songs || index.size !== songs.length) { index = new Map(songs.map(s => [s.id, s])); indexed = songs; }
+  return index.get(id);
+}
+const songsOf = list => list.songs.map(byId).filter(Boolean);
 const saveLists = () => localStorage.setItem("lists", JSON.stringify(lists));
 function createList(name) {
   const list = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, songs: [] };
@@ -169,32 +174,78 @@ function readLyrics(text) {
   const lines = timed.length ? timed.filter((l, i) => l.text !== "♪" || (i && timed[i - 1].text !== "♪")) : loose;
   return lines.some(l => l.text !== "♪") ? { timed: timed.length > 0, lines } : null;
 }
-// Opens each file once per session; tags and thumbnails are saved for the next.
+// The first time, a song's whole header is read: tags, cover thumbnail, length
+// and where its sample table sits are saved. From then on only that table is
+// read, and only for the songs about to play (see WINDOW).
+const CHECK = 1; // raise to read every file in full again
+async function inspect(song, keep) {
+  const blob = await audioBlob(song);
+  let tables = null, shown = false;
+  if (song.checked === CHECK && song.trak && song.look === LOOK) tables = await Mp4.fast(blob, song.trak);
+  if (!tables) {
+    const read = await Mp4.read(blob);
+    tables = read.tables;
+    if (keep) lyrics.set(song.id, readLyrics(read.tags.lyrics));
+    if (!song.tagged) {
+      const tags = read.tags;
+      song.tagged = true;
+      song.title = tags.title || song.title;
+      song.artist = song.artist || tags.artist || ""; // the file name lists every artist
+      song.album = tags.album || "";
+      song.cover = tags.cover || null;
+      shown = true;
+    }
+    if (song.look !== LOOK) {
+      song.look = LOOK;
+      if (song.cover) Object.assign(song, await look(blob.slice(song.cover.start, song.cover.end, song.cover.type)));
+      dropThumb(song.id);
+      shown = true;
+    }
+    song.trak = read.trak;
+    song.seconds = tables ? tables.seconds : 0;
+    song.checked = CHECK;
+    await saveMeta(song);
+  }
+  if (keep) { blobs.set(song.id, blob); parsed.set(song.id, tables); }
+  return shown;
+}
 async function prepare(list) {
   let changed = false;
   for (const song of list) {
     if (parsed.has(song.id)) continue;
-    try {
-      const blob = await audioBlob(song), { tables, tags } = await Mp4.read(blob);
-      blobs.set(song.id, blob);
-      parsed.set(song.id, tables);
-      lyrics.set(song.id, readLyrics(tags.lyrics));
-      if (song.tagged && song.look === LOOK) continue;
-      if (!song.tagged) {
-        song.tagged = true;
-        song.title = tags.title || song.title;
-        song.artist = song.artist || tags.artist || ""; // the file name lists every artist
-        song.album = tags.album || "";
-        song.cover = tags.cover || null;
-      }
-      song.look = LOOK;
-      if (song.cover) Object.assign(song, await look(coverBlob(song)));
-      dropThumb(song.id);
-      changed = true;
-      await saveMeta(song);
-    } catch (err) { say(err.message); }
+    try { if (await inspect(song, true)) changed = true; } catch (err) { say(err.message); }
   }
+  forgetFar(list);
   if (changed) { sortSongs(); render(); }
+}
+// Only the songs near the one playing stay in memory.
+function forgetFar(keep) {
+  if (parsed.size <= WINDOW * 2) return;
+  const near = new Set(keep.map(s => s.id));
+  if (seg) near.add(seg.song.id);
+  for (const id of [...parsed.keys()]) if (!near.has(id)) { parsed.delete(id); blobs.delete(id); lyrics.delete(id); }
+}
+// Songs never read yet (just imported or brought from the PC) are read in the
+// background, one at a time, while the app is on screen.
+let tagging = false;
+async function tagAll() {
+  if (tagging) return;
+  tagging = true;
+  let done = 0, drawnAt = Date.now();
+  try {
+    for (;;) {
+      const song = songs.find(s => s.checked !== CHECK && !parsed.has(s.id));
+      if (!song) break;
+      if (document.hidden) await new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }));
+      try { await inspect(song, false); } catch { song.checked = CHECK; await saveMeta(song).catch(() => {}); }
+      done++;
+      if (Date.now() - drawnAt > 4000) { drawnAt = Date.now(); sortSongs(); render(); }
+      await new Promise(ok => setTimeout(ok, 30));
+    }
+  } finally {
+    tagging = false;
+    if (done) { sortSongs(); render(); }
+  }
 }
 
 // Draws each song's loudness once, one song at a time and only on screen, as
@@ -203,6 +254,7 @@ async function prepare(list) {
 const WAVE_BARS = 68;
 let analysing = false;
 async function analyse() {
+  tagAll();
   if (analysing || !window.OfflineAudioContext) return;
   analysing = true;
   try {
@@ -258,10 +310,12 @@ function makeUnits(list) {
 }
 // Puts the queue in the player. Must stay synchronous: iOS only allows the
 // first play() directly inside the tap.
-function swap(song, offset, start) {
-  if (source && !(listOf(source) && songsOf(listOf(source)).length)) source = null;
+function checkSource() { if (source && !(listOf(source) && songsOf(listOf(source)).length)) source = null; }
+function swap(song, offset, start, keepDeck, around = song) {
+  checkSource();
+  if (!keepDeck) deck = queueOrder(song);
   const old = units;
-  units = makeUnits(queueOrder(song));
+  units = makeUnits(windowAround(around));
   built = queueKey();
   localStorage.setItem("source", source || "");
   const at = song && units.find(u => u.segs.some(s => s.song.id === song.id));
@@ -272,14 +326,61 @@ function swap(song, offset, start) {
 }
 let built = "", busy = 0;
 const queueKey = () => `${source}|${(source && listOf(source) ? listOf(source).songs : songs.map(s => s.id)).join()}`;
-function rebuild(force) {
+// With "around", that song starts playing; otherwise the one playing goes on.
+function rebuild(force, around) {
   busy++;
   building = building.then(async () => {
-    await prepare([...songs]);
-    if (!force && units.length && built === queueKey()) return;
-    swap(seg && songs.find(s => s.id === seg.song.id), elapsed(), !audio.paused);
+    checkSource();
+    const current = around || (seg && byId(seg.song.id)) || placeSong();
+    if (force || built !== queueKey() || !deck.length) { deck = queueOrder(current); built = ""; }
+    const win = windowAround(current);
+    await prepare(win);
+    if (!force && built === queueKey() && units.length && settled(current, win)) return;
+    if (around) swap(around, 0, true, true);
+    else swap(seg && current, elapsed(), !audio.paused, true, current);
   }).catch(err => say(`No se pudo preparar la música: ${err.message}`)).finally(() => { busy--; });
   return building;
+}
+
+// ---- big libraries ----
+// Only a stretch of the play order (the "window") is joined into the file that
+// plays; it moves along as songs go by. Thousands of songs then cost no more
+// than 200. With the screen locked the window repeats, and it moves on the
+// next time the app is on screen.
+const WINDOW = 200, BEHIND = 10, MARGIN = 40;
+let deck = []; // the whole play order
+function windowAround(song) {
+  const n = deck.length;
+  if (n <= WINDOW) return deck.slice();
+  const i = Math.max(deck.indexOf(song), 0);
+  return Array.from({ length: WINDOW }, (_, k) => deck[(i - BEHIND + k + n) % n]);
+}
+const ready = song => blobs.has(song.id);
+function settled(current, win) {
+  const list = order();
+  if (list.length < win.filter(ready).length) return false; // some were missing
+  if (deck.length <= WINDOW) return true;
+  const i = current ? list.findIndex(s => s.id === current.id) : 0;
+  return i >= 0 && i < WINDOW - MARGIN;
+}
+function placeSong() {
+  try { return byId(JSON.parse(localStorage.getItem("place")).id) || null; } catch { return null; }
+}
+let moving = 0;
+function moveOn() {
+  if (deck.length <= WINDOW || busy || document.hidden || !seg) return;
+  const i = order().findIndex(s => s.id === seg.song.id);
+  if (i < 0 || i >= WINDOW - MARGIN) { clearTimeout(moving); moving = setTimeout(() => rebuild(), 400); }
+}
+document.addEventListener("visibilitychange", moveOn);
+// iOS lets a page start sound only inside a tap. When the song tapped is not
+// ready yet, a silent play() right away keeps that permission for later.
+let unlocked = false;
+audio.addEventListener("playing", () => { unlocked = true; });
+function unlock() {
+  if (unlocked || !audio.src) return;
+  audio.muted = true;
+  audio.play().catch(() => {});
 }
 
 // ---- playback ----
@@ -359,19 +460,28 @@ async function play(song) {
   asked = song;
   const find = () => units.find(u => u.segs.some(s => s.song.id === song.id));
   let u = find();
-  if (!u) { say("Preparando la música…"); await building; say(""); if (asked !== song) return; u = find(); }
-  if (u) load(u, u.segs.find(s => s.song.id === song.id), 0, true);
+  if (!u) { if (!deck.includes(song)) { say("Preparando la música…"); await building; say(""); } if (asked !== song) return; u = find(); }
+  if (u) return load(u, u.segs.find(s => s.song.id === song.id), 0, true);
+  if (!deck.includes(song)) return;
+  unlock(); // outside the window: move it there
+  say("Preparando la música…");
+  await rebuild(false, song);
+  say("");
 }
 // Plays a song as part of a list, or of all the songs when "from" is null.
 async function playFrom(from, song, force) {
   if (!force && from === source && units.length && built === queueKey()) return play(song);
   source = from;
-  if (!busy) return swap(song, 0, true);
+  if (!busy) {
+    checkSource();
+    deck = queueOrder(song);
+    if (windowAround(song).every(ready)) return swap(song, 0, true, true);
+  }
+  unlock();
   asked = song;
   say("Preparando la música…");
-  await rebuild(force);
+  await rebuild(force, song);
   say("");
-  if (asked === song) play(song);
 }
 function stop() {
   audio.pause();
@@ -383,7 +493,7 @@ function stop() {
 }
 const order = () => units.flatMap(u => u.segs.map(s => s.song));
 function neighbour(step) {
-  const list = order(), i = list.findIndex(s => seg && s.id === seg.song.id);
+  const list = deck.length ? deck : order(), i = list.findIndex(s => seg && s.id === seg.song.id);
   return list.length ? list[(i + step + list.length) % list.length] : null;
 }
 const toggle = () => { if (audio.paused) begin(); else audio.pause(); };
@@ -425,6 +535,7 @@ function show(s) {
   });
   onSong(song, !same);
   savePlace();
+  if (!same) moveOn();
 }
 
 // ---- resume ----

@@ -87,3 +87,5 @@ dialog h2{font-size:19px;font-weight:600;overflow-wrap:anywhere}#chooseTitle{pad
 @media (max-height:620px){.about h2{font-size:22px;-webkit-line-clamp:1}.wave{height:44px}}
 #pcState{margin:8px 0 0;color:var(--dim);overflow-wrap:anywhere}#pcCode{margin:16px 0;background:var(--b)}#pcLinked button{display:block;width:100%;min-height:50px;margin-top:10px;border-radius:13px;font-weight:600}#pcLinked .bad{color:var(--bad)}#pcLinked button:not(.solid){background:var(--b)}
 .check{display:flex;align-items:center;gap:12px;min-height:50px;margin-top:6px;padding:0 4px;color:var(--dim)}.check input{width:22px;height:22px;margin:0;accent-color:var(--tx)}
+/* thousands of rows: the ones off screen are not laid out */
+#list li,#detailList li,#pickList li{content-visibility:auto;contain-intrinsic-size:auto 68px}

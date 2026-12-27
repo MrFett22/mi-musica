@@ -76,7 +76,7 @@ async function syncPc(manual) {
         await saveSong(meta, new Blob([data], { type: meta.type }));
         seen.add(fileKey(f.name, f.size));
         saveSeen();
-        added++;
+        if (++added % 25 === 0) await refresh(); // show them as they come
       } catch (err) {
         if (err.final) throw err;
         failed.push(`${f.name} (${err && err.name === "QuotaExceededError" ? "sin espacio" : err.name === "AbortError" ? "tardó demasiado" : err.message})`);
@@ -101,10 +101,8 @@ async function syncPc(manual) {
 async function brought() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await refresh();
-  if (seg && !audio.paused) {
-    later = true;
-    building = building.then(() => prepare([...songs])).catch(() => {});
-  } else await rebuild();
+  if (seg && !audio.paused) later = true;
+  else await rebuild();
   analyse();
 }
 audio.addEventListener("pause", () => { if (later) { later = false; rebuild(); } });

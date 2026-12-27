@@ -50,7 +50,18 @@ const Mp4 = (() => {
   }
   async function read(blob) {
     const moov = await readMoov(blob).catch(() => null);
-    return moov ? { tables: tables(blob, moov.v), tags: tags(moov) } : { tables: null, tags: {} };
+    return moov ? { tables: tables(blob, moov.v), tags: tags(moov), trak: trakAt(moov) } : { tables: null, tags: {}, trak: null };
+  }
+  // Where the track box sits in the file: later sessions read only that, not
+  // the whole header with its cover.
+  function trakAt({ v, base }) {
+    try {
+      const [s, e] = children(v, 0, v.byteLength).trak;
+      return v.getUint32(s - 8) === e - s + 8 ? [base + s - 8, base + e] : null;
+    } catch { return null; }
+  }
+  async function fast(blob, at) {
+    try { return tables(blob, new DataView(await blob.slice(at[0], at[1]).arrayBuffer())); } catch { return null; }
   }
 
   // Returns the sample tables, or null when the file cannot be joined.
@@ -139,5 +150,5 @@ const Mp4 = (() => {
     list.forEach((x, i) => v.setUint32(i * 4, x + add));
     return b;
   }
-  return { read, join };
+  return { read, fast, join };
 })();

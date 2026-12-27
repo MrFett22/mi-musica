@@ -103,7 +103,7 @@ let arranging = false;
 function renderDetail() {
   const list = listOf(shown);
   if (!list) return showTab("lists");
-  const mine = songsOf(list), time = mine.reduce((n, s) => n + (parsed.get(s.id)?.seconds || 0), 0);
+  const mine = songsOf(list), time = mine.reduce((n, s) => n + (s.seconds || parsed.get(s.id)?.seconds || 0), 0);
   $("detailCover").replaceChildren(collage(list));
   $("detailName").textContent = list.name;
   const min = Math.round(time / 60);
