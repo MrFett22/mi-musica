@@ -34,6 +34,8 @@ const ACTIONS = {
     if (show) $("search").focus(); else { $("search").value = ""; filter(); }
   }
 };
+// Without a touch listener, iOS never shows :active, so buttons would not react to the finger.
+document.addEventListener("touchstart", () => {}, { passive: true });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-do]");
   if (b) ACTIONS[b.dataset.do]();
@@ -185,6 +187,7 @@ function onStop() {
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if (seg) onSong(seg.song, false); });
 for (const ev of ["play", "pause"]) audio.addEventListener(ev, () => {
+  document.body.classList.toggle("playing", !audio.paused);
   for (const b of all("[data-do=play]")) {
     b.querySelector("use").setAttribute("href", audio.paused ? "#i-play" : "#i-pause");
     b.setAttribute("aria-label", audio.paused ? "Reproducir" : "Pausar");
@@ -270,6 +273,7 @@ function onTime() {
   const part = scrub ?? Math.min(elapsed() / d, 1), at = part * d;
   $("cur").textContent = clock(at);
   $("left").textContent = "-" + clock(d - at);
+  $("mini").style.setProperty("--p", part.toFixed(4));
   for (const svg of all(".wave")) {
     const bars = svg.children;
     for (let k = 0; k < bars.length; k++) bars[k].classList.toggle("on", (k + 0.5) / BARS <= part);
@@ -350,6 +354,9 @@ async function refresh() {
   render();
 }
 open("library");
+// The first rows slide in once, when the app opens.
+document.body.classList.add("intro");
+setTimeout(() => document.body.classList.remove("intro"), 1200);
 refresh().then(async () => {
   if (!songs.length) return;
   say("Preparando la música…");
