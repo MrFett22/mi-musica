@@ -345,6 +345,63 @@ function follow() {
 for (const ev of ["touchmove", "wheel"]) $("lines").addEventListener(ev, () => { touchedAt = Date.now(); }, { passive: true });
 setInterval(() => { if (view === "words" && !document.hidden) follow(); }, 100);
 
+// ---- queue: swipe a song to the right ----
+let toastTimer = 0;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("on"), 1800);
+}
+function addToQueue(song) {
+  const done = enqueue(song);
+  if (done === "queued") toast(`A la cola: ${song.title}`);
+  else if (done === "playing") toast("Ya está sonando");
+}
+$("menuQueue").onclick = () => { $("menu").close(); addToQueue(menuSong); };
+const SWIPE = 84; // px to the right that add the song
+let swipe = null, swallow = false;
+document.addEventListener("pointerdown", e => {
+  const li = e.target.closest("#list li, #detailList li");
+  if (!li || !li.querySelector(".song") || li.querySelector(".grip") || e.button) return;
+  swipe = { li, id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, on: false };
+}, { passive: true });
+document.addEventListener("pointermove", e => {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.abs(dy) > 12) { swipe = null; return; } // scrolling
+    if (dx < 12 || dx < Math.abs(dy) * 1.5) return;
+    swipe.on = true;
+    swipe.li.classList.remove("back");
+    swipe.li.classList.add("swiping");
+  }
+  // Past the mark it gets heavier, so it is felt.
+  swipe.dx = Math.max(0, dx < SWIPE ? dx : SWIPE + (dx - SWIPE) * 0.35);
+  swipe.li.style.setProperty("--x", swipe.dx + "px");
+  swipe.li.style.setProperty("--o", Math.min(swipe.dx / SWIPE, 1));
+  swipe.li.classList.toggle("ready", swipe.dx >= SWIPE);
+});
+function endSwipe(e, cancel) {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const { li, dx, on } = swipe;
+  swipe = null;
+  if (!on) return;
+  swallow = true;
+  setTimeout(() => { swallow = false; }, 400);
+  li.classList.remove("swiping", "ready");
+  li.classList.add("back");
+  li.style.setProperty("--x", "0px");
+  li.style.setProperty("--o", 0);
+  setTimeout(() => li.classList.remove("back"), 350);
+  if (!cancel && dx >= SWIPE) { const song = byId(+li.dataset.id) || byId(li.dataset.id); if (song) addToQueue(song); }
+}
+document.addEventListener("pointerup", e => endSwipe(e, false));
+document.addEventListener("pointercancel", e => endSwipe(e, true));
+// A swipe must not also play the song or open its menu.
+document.addEventListener("click", e => { if (swallow && e.target.closest(".rows li")) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
+
 // ---- glow ----
 // The background swells with the bass of the song playing. Songs not measured
 // yet just breathe slowly.

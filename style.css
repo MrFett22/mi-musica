@@ -144,4 +144,15 @@ dialog[open]{animation:up .32s cubic-bezier(.2,.8,.2,1)}dialog[open]::backdrop{a
 @media (prefers-color-scheme:light){.glow i{--l:68%}}
 @keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(12vmax,8vmax) scale(1.12)}100%{transform:translate(-8vmax,14vmax) scale(.94)}}
 body:not(.playing) .glow i{animation-play-state:paused}
+/* ---- swipe right: add to the queue ---- */
+.rows{touch-action:pan-y}
+.rows li{position:relative;overflow:hidden}
+.rows li.swiping>*,.rows li.back>*{transform:translateX(var(--x,0px))}
+.rows li.back>*{transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+.rows li.swiping::before,.rows li.back::before{content:"";position:absolute;inset:0;border-radius:14px;background:linear-gradient(90deg,hsl(var(--h) max(var(--s),45%) 42%),hsl(var(--h) max(var(--s),45%) 42%/0) 80%);opacity:var(--o,0)}
+.rows li.swiping::after,.rows li.back::after{content:"";position:absolute;left:24px;top:50%;width:28px;height:28px;margin-top:-14px;background:#fff;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 6h11M4 11h11M4 16h7M18 13v8M14 17h8'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M4 6h11M4 11h11M4 16h7M18 13v8M14 17h8'/%3E%3C/svg%3E") center/contain no-repeat;opacity:var(--o,0);transform:scale(calc(.6 + .4 * var(--o,0)))}
+.rows li.ready::after{animation:pop .35s cubic-bezier(.2,.8,.2,1)}
+#toast{position:fixed;left:50%;bottom:calc(max(var(--end),12px) + 86px);z-index:5;max-width:calc(100% - 48px);padding:11px 18px;border-radius:14px;background:var(--tx);color:var(--b);font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transform:translate(-50%,12px) scale(.96);transition:opacity .25s,transform .3s cubic-bezier(.2,.8,.2,1)}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+body:not(.loaded) #toast{bottom:calc(max(var(--end),12px) + 16px)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation:none!important;transition:none!important}}

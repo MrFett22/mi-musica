@@ -118,7 +118,42 @@ function queueOrder(current) {
   }
   const i = list.indexOf(current);
   if (i > 0) list.unshift(...list.splice(i, 1));
-  return list;
+  return withQueue(list, current);
+}
+
+// ---- queue ----
+// Songs swiped to the right play right after the one playing, in the order
+// they were added. They are moved there in the play order, so each song is
+// still in it only once, and the joined file is rebuilt around the song playing.
+let queued = []; // song ids
+function withQueue(list, current) {
+  if (!queued.length) return list;
+  const ids = new Set(queued), rest = list.filter(s => !ids.has(s.id));
+  const i = current ? rest.findIndex(s => s.id === current.id) : -1;
+  rest.splice(i + 1, 0, ...queued.map(byId).filter(Boolean));
+  return rest;
+}
+let requeueTimer = 0;
+function enqueue(song) {
+  if (!seg) { playFrom(source, song); return "play"; }
+  if (seg.song.id === song.id) return "playing";
+  queued = queued.filter(id => id !== song.id);
+  queued.push(song.id);
+  deck = withQueue(deck, seg.song);
+  // Several swipes in a row cost one rebuild.
+  clearTimeout(requeueTimer);
+  requeueTimer = setTimeout(requeue, 700);
+  return "queued";
+}
+function requeue() {
+  busy++;
+  building = building.then(async () => {
+    if (!seg) return;
+    const current = byId(seg.song.id) || seg.song;
+    deck = withQueue(deck, current);
+    await prepare(windowAround(current));
+    if (seg && seg.song.id === current.id) swap(current, elapsed(), !audio.paused, true, current);
+  }).catch(err => say(`No se pudo agregar a la cola: ${err.message}`)).finally(() => { busy--; });
 }
 
 async function audioBlob(song) {
@@ -562,6 +597,7 @@ function show(s) {
   const same = !!seg && seg.song.id === s.song.id && coverUrl;
   seg = s;
   const song = s.song;
+  if (queued.includes(song.id)) queued = queued.filter(id => id !== song.id);
   if (!same) {
     const old = coverUrl, cover = coverBlob(song);
     coverUrl = cover && URL.createObjectURL(cover);
