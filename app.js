@@ -133,16 +133,22 @@ async function audioBlob(song) {
 // Covers are 1200 px wide; a list full of those would exhaust a phone's memory.
 // Also picks the cover's main color (hue and saturation) for the background.
 const LOOK = 6; // raise to redo saved thumbnails
+const canvases = {};
+// A song with a cover but no thumbnail gets a few more tries.
+const needsLook = song => song.look !== LOOK || (!!song.cover && !song.thumb && (song.lookTry || 0) < 3);
 async function look(cover) {
   const url = URL.createObjectURL(cover);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
+    // The same two canvases are reused: iOS caps the memory all canvases may
+    // use, and a new one per song ran past it after a few hundred songs,
+    // leaving those songs without a thumbnail.
     const draw = size => {
-      const c = document.createElement("canvas"), side = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = canvases[size] || (canvases[size] = document.createElement("canvas")), side = Math.min(img.naturalWidth, img.naturalHeight);
       c.width = c.height = size;
-      const g = c.getContext("2d");
+      const g = c.getContext("2d", { willReadFrequently: size === 32 });
       g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
       return { c, g };
     };
@@ -159,8 +165,9 @@ async function look(cover) {
     }
     const tint = [Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360), Math.round(Math.min(sum / 1024 * 1.5, 0.5) * 100)];
     const thumb = await new Promise(ok => draw(320).c.toBlob(ok, "image/jpeg", 0.85));
-    return { thumb, tint };
-  } catch { return { thumb: null, tint: null }; } finally { URL.revokeObjectURL(url); }
+    img.src = "";
+    return thumb ? { thumb, tint } : null;
+  } catch { return null; } finally { URL.revokeObjectURL(url); }
 }
 function readLyrics(text) {
   const timed = [], loose = [];
@@ -181,7 +188,7 @@ const CHECK = 1; // raise to read every file in full again
 async function inspect(song, keep) {
   const blob = await audioBlob(song);
   let tables = null, shown = false;
-  if (song.checked === CHECK && song.trak && song.look === LOOK) tables = await Mp4.fast(blob, song.trak);
+  if (song.checked === CHECK && song.trak && !needsLook(song)) tables = await Mp4.fast(blob, song.trak);
   if (!tables) {
     const read = await Mp4.read(blob);
     tables = read.tables;
@@ -195,9 +202,10 @@ async function inspect(song, keep) {
       song.cover = tags.cover || null;
       shown = true;
     }
-    if (song.look !== LOOK) {
+    if (needsLook(song)) {
       song.look = LOOK;
-      if (song.cover) Object.assign(song, await look(blob.slice(song.cover.start, song.cover.end, song.cover.type)));
+      const made = song.cover && await look(blob.slice(song.cover.start, song.cover.end, song.cover.type));
+      if (made) { Object.assign(song, made); delete song.lookTry; } else if (song.cover) song.lookTry = (song.lookTry || 0) + 1;
       dropThumb(song.id);
       shown = true;
     }
@@ -234,10 +242,10 @@ async function tagAll() {
   let done = 0, drawnAt = Date.now();
   try {
     for (;;) {
-      const song = songs.find(s => s.checked !== CHECK && !parsed.has(s.id));
+      const song = songs.find(s => (s.checked !== CHECK || needsLook(s)) && !parsed.has(s.id));
       if (!song) break;
       if (document.hidden) await new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }));
-      try { await inspect(song, false); } catch { song.checked = CHECK; await saveMeta(song).catch(() => {}); }
+      try { await inspect(song, false); } catch { song.checked = CHECK; song.lookTry = (song.lookTry || 0) + 1; await saveMeta(song).catch(() => {}); }
       done++;
       if (Date.now() - drawnAt > 4000) { drawnAt = Date.now(); sortSongs(); render(); }
       await new Promise(ok => setTimeout(ok, 30));
