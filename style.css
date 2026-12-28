@@ -133,4 +133,15 @@ body:not(.playing) #covers img.on{transform:scale(.86);box-shadow:0 8px 24px rgb
 #lines li{transform-origin:left center;transition:opacity .3s,color .3s,transform .35s cubic-bezier(.2,.8,.2,1)}#lines li:not(.now){transform:scale(.94)}#lines.plain li{transform:none}
 /* menus come up from the bottom */
 dialog[open]{animation:up .32s cubic-bezier(.2,.8,.2,1)}dialog[open]::backdrop{animation:fade .25s ease}
+/* ---- glow that follows the bass ---- */
+#library,.sheet{isolation:isolate}
+.glow{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none;opacity:.5;will-change:transform,opacity}
+.sheet>.glow{position:absolute;width:auto;max-width:none;margin:0}
+.glow i{position:absolute;width:115vmax;height:115vmax;border-radius:50%;--l:52%;background:radial-gradient(closest-side,hsl(var(--h) max(var(--s),38%) var(--l)/.9),hsl(var(--h) max(var(--s),38%) var(--l)/0));animation:drift 23s ease-in-out infinite alternate}
+.glow i:nth-child(1){left:-55vmax;top:-60vmax}
+.glow i:nth-child(2){right:-60vmax;top:-10vmax;background:radial-gradient(closest-side,hsl(calc(var(--h) + 40) max(var(--s),38%) var(--l)/.75),transparent);animation-duration:29s;animation-direction:alternate-reverse}
+.glow i:nth-child(3){left:-30vmax;bottom:-75vmax;background:radial-gradient(closest-side,hsl(calc(var(--h) - 35) max(var(--s),38%) var(--l)/.7),transparent);animation-duration:19s}
+@media (prefers-color-scheme:light){.glow i{--l:68%}}
+@keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(12vmax,8vmax) scale(1.12)}100%{transform:translate(-8vmax,14vmax) scale(.94)}}
+body:not(.playing) .glow i{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation:none!important;transition:none!important}}

@@ -267,25 +267,31 @@ async function analyse() {
   analysing = true;
   try {
     for (;;) {
-      const missing = songs.filter(s => !s.wave && blobs.has(s.id));
+      const missing = songs.filter(s => (!s.wave || s.pulse === undefined) && blobs.has(s.id));
       const song = missing.find(s => seg && s.id === seg.song.id) || missing[0];
       if (!song) break;
       if (document.hidden) await new Promise(ok => document.addEventListener("visibilitychange", ok, { once: true }));
       while (audio.seeking || (pending !== null && !audio.paused)) await new Promise(ok => setTimeout(ok, 500));
-      let wave = [];
+      let got = { wave: [], pulse: null };
       if (localStorage.getItem("waveTry") !== String(song.id)) {
         localStorage.setItem("waveTry", song.id);
-        wave = await loudness(blobs.get(song.id)).catch(() => []);
+        got = await loudness(blobs.get(song.id)).catch(() => got);
       }
       localStorage.removeItem("waveTry");
       // The list may have been reloaded, or the song removed, meanwhile.
       const live = songs.find(s => s.id === song.id);
-      song.wave = wave;
-      if (live) { live.wave = wave; await saveMeta(live); onWave(live); }
+      song.wave = got.wave;
+      song.pulse = got.pulse;
+      if (live) { live.wave = got.wave; live.pulse = got.pulse; await saveMeta(live); onWave(live); }
       await new Promise(ok => setTimeout(ok, 250));
     }
   } catch (err) { console.warn("onda:", err); } finally { analysing = false; }
 }
+// Besides the waveform, the bass is measured PULSE times a second (0-255):
+// the background glow follows it while the song plays. Measuring it here,
+// instead of routing the playing audio through Web Audio, keeps iOS playing
+// on the lock screen.
+const PULSE = 16;
 async function loudness(blob) {
   const ctx = new OfflineAudioContext(1, 8000, 8000); // a low rate keeps memory small
   const data = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
@@ -297,7 +303,31 @@ async function loudness(blob) {
     out.push(Math.sqrt(sum / Math.max((to - from) / 2, 1)));
   }
   const floor = Math.min(...out) * 0.6, range = Math.max(...out) - floor;
-  return range > 0 ? out.map(v => Math.round(8 + 92 * Math.pow((v - floor) / range, 1.3))) : [];
+  const wave = range > 0 ? out.map(v => Math.round(8 + 92 * Math.pow((v - floor) / range, 1.3))) : [];
+  return { wave, pulse: bass(data, 8000) };
+}
+function bass(data, rate) {
+  const frame = Math.round(rate / PULSE), n = Math.floor(data.length / frame);
+  if (n < 2) return null;
+  const a = 1 - Math.exp(-2 * Math.PI * 150 / rate); // keeps what is under ~150 Hz
+  const level = new Float32Array(n);
+  let y = 0;
+  for (let k = 0; k < n; k++) {
+    let sum = 0;
+    for (let i = k * frame, end = i + frame; i < end; i++) { y += a * (data[i] - y); sum += y * y; }
+    level[k] = Math.sqrt(sum / frame);
+  }
+  const top = [...level].sort((p, q) => p - q)[Math.floor(n * 0.96)] || 0;
+  if (!top) return null;
+  // Each hit stands out against the last second or so of the song.
+  const out = new Uint8Array(n);
+  let slow = level[0] / top;
+  for (let k = 0; k < n; k++) {
+    const v = Math.min(level[k] / top, 1.2);
+    slow += (v - slow) / PULSE;
+    out[k] = Math.round(255 * Math.min(Math.max(0.35 * v + 1.3 * (v - slow * 0.85), 0), 1));
+  }
+  return out;
 }
 const coverBlob = song => song.cover && blobs.has(song.id) ? blobs.get(song.id).slice(song.cover.start, song.cover.end, song.cover.type) : null;
 

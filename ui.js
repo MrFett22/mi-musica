@@ -345,6 +345,32 @@ function follow() {
 for (const ev of ["touchmove", "wheel"]) $("lines").addEventListener(ev, () => { touchedAt = Date.now(); }, { passive: true });
 setInterval(() => { if (view === "words" && !document.hidden) follow(); }, 100);
 
+// ---- glow ----
+// The background swells with the bass of the song playing. Songs not measured
+// yet just breathe slowly.
+const glows = all(".glow");
+let glowLevel = 0, glowShown = -1;
+function glowFrame(t) {
+  requestAnimationFrame(glowFrame);
+  let goal = 0;
+  if (seg && !audio.paused && !still.matches) {
+    const p = seg.song.pulse;
+    if (p && p.length) {
+      const x = elapsed() * PULSE, i = Math.floor(x), f = x - i;
+      goal = ((p[i] || 0) * (1 - f) + (p[i + 1] || 0) * f) / 255;
+    } else goal = 0.3 + 0.2 * Math.sin(t / 900);
+  }
+  // Quick to rise, slower to fall, like a speaker cone.
+  glowLevel += (goal - glowLevel) * (goal > glowLevel ? 0.55 : 0.12);
+  const shown = Math.round(glowLevel * 200);
+  if (shown === glowShown) return;
+  glowShown = shown;
+  const k = shown / 200, box = view === "library" ? glows[0] : view === "player" ? glows[1] : glows[2];
+  box.style.opacity = (0.3 + 0.7 * k).toFixed(3);
+  box.style.transform = `scale(${(1 + 0.22 * k).toFixed(3)})`;
+}
+requestAnimationFrame(glowFrame);
+
 // ---- start ----
 async function refresh() {
   // Songs already in memory keep their object: the queue points to it.
