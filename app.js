@@ -133,14 +133,17 @@ function withQueue(list, current) {
   rest.splice(i + 1, 0, ...queued.map(byId).filter(Boolean));
   return rest;
 }
-let requeueTimer = 0;
+// Changing the file that plays stops the sound for a moment, so it is not
+// done when the song is added: the new file is got ready then, and put in
+// only as the song playing ends, where a short gap between songs is natural.
+let requeueTimer = 0, queueDue = false;
 function enqueue(song) {
   if (!seg) { playFrom(source, song); return "play"; }
   if (seg.song.id === song.id) return "playing";
   queued = queued.filter(id => id !== song.id);
   queued.push(song.id);
   deck = withQueue(deck, seg.song);
-  // Several swipes in a row cost one rebuild.
+  queueDue = true;
   clearTimeout(requeueTimer);
   requeueTimer = setTimeout(requeue, 700);
   return "queued";
@@ -149,12 +152,32 @@ function requeue() {
   busy++;
   building = building.then(async () => {
     if (!seg) return;
-    const current = byId(seg.song.id) || seg.song;
-    deck = withQueue(deck, current);
-    await prepare(windowAround(current));
-    if (seg && seg.song.id === current.id) swap(current, elapsed(), !audio.paused, true, current);
+    deck = withQueue(deck, seg.song);
+    const first = byId(queued[0]);
+    if (first) await prepare(windowAround(first));
   }).catch(err => say(`No se pudo agregar a la cola: ${err.message}`)).finally(() => { busy--; });
 }
+// The queued song that should come next, when the file would not play it next.
+function queueTurn() {
+  if (!queueDue || !seg || !queued.length) { queueDue = false; return null; }
+  const first = byId(queued[0]);
+  if (!first) { queued.shift(); return queueTurn(); }
+  const u = unit && unit.segs, i = u ? u.findIndex(s => s.song.id === seg.song.id) : -1;
+  if (u && u[i + 1] && u[i + 1].song.id === first.id) { queueDue = false; return null; } // already next
+  return first;
+}
+function playQueued(first) {
+  queueDue = false;
+  deck = withQueue(deck, seg.song);
+  if (windowAround(first).every(ready)) swap(first, 0, !audio.paused, true, first);
+  else rebuild(false, first);
+}
+audio.addEventListener("timeupdate", () => {
+  if (!queueDue || busy || document.hidden || audio.paused || pending !== null) return;
+  if (length() - elapsed() > 0.45) return;
+  const first = queueTurn();
+  if (first) playQueued(first);
+});
 
 async function audioBlob(song) {
   const data = await loadAudio(song.id);
@@ -636,6 +659,11 @@ const clock = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 
 function position() {
   if (!unit || (pending === null && audio.seeking)) return;
   const here = unit.segs.find(s => now() < s.end) || unit.segs[unit.segs.length - 1];
+  // The song ended on its own before the queued one could be put in: it goes now.
+  if (here !== seg && pending === null && queueDue && !busy && !document.hidden && seg && unit.segs.indexOf(here) === unit.segs.indexOf(seg) + 1) {
+    const first = queueTurn();
+    if (first) { playQueued(first); return; }
+  }
   if (here !== seg) show(here);
   const d = length();
   if (!(d > 0 && isFinite(d))) return;
